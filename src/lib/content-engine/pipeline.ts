@@ -4,7 +4,7 @@ import { publishedGuides } from "@/lib/guides";
 import { apiConfigured, engineConfig, type EngineConfig } from "./config";
 import {
   apiStats, articleBySlug, bumpTopicAttempt, createArticle, logRun, nextTopic, publishedToday,
-  recentArticles, recentRuns, setTopicStatus, staleWorkingArticles, startedToday, statusCounts,
+  recentArticles, recentRuns, setTopicAttempts, setTopicStatus, staleWorkingArticles, startedToday, statusCounts,
   topicCount, updateArticle, type TopicRow,
 } from "./store";
 import { discoverTopics, clusterById } from "./topics";
@@ -13,7 +13,7 @@ import { rewriteDraft, writeDraft, type InternalLink } from "./draft";
 import { reviewDraft, type Review } from "./review";
 import { openaiImage } from "./ai";
 import { saveImageFile, setGuideFileStatus, verifyLive, writeGuideFile } from "./publish";
-import { assembleGuideFile, shingleOverlap, slugify, type GuideDraft } from "./pure";
+import { assembleGuideFile, isProviderAccountError, shingleOverlap, slugify, type GuideDraft } from "./pure";
 
 /*
  * The pipeline: one scheduler tick discovers topics when the queue runs low, then walks up to
@@ -59,26 +59,37 @@ function gateErrors(draft: GuideDraft, topic: TopicRow, packSources: { title: st
   return out;
 }
 
-async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSummary) {
+/** Returns true when a provider account problem (billing/auth) means the tick should stop. */
+async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSummary): Promise<boolean> {
   summary.started += 1;
   setTopicStatus(topic.id, "in_progress");
   bumpTopicAttempt(topic.id);
   const existing = articleBySlug(topic.slug);
-  if (existing && existing.status === "published") { setTopicStatus(topic.id, "published"); return; }
+  if (existing && existing.status === "published") { setTopicStatus(topic.id, "published"); return false; }
   const article = existing || createArticle(topic.id, topic.slug);
   if (existing) updateArticle(article.id, { status: "working", error: "" });
-  const fail = (error: string, retryTopic: boolean) => {
+  const fail = (error: string, retryTopic: boolean): boolean => {
     updateArticle(article.id, { status: "failed", error: error.slice(0, 500) });
+    if (isProviderAccountError(error)) {
+      // Not the topic's fault: restore its attempt count and park it back in the queue.
+      setTopicAttempts(topic.id, topic.attempts);
+      setTopicStatus(topic.id, "discovered", `waiting — provider account problem: ${error}`.slice(0, 500));
+      summary.failed += 1;
+      summary.notes.push(`${topic.slug}: provider account problem — ${error.slice(0, 140)}`);
+      return true;
+    }
     const attempts = topic.attempts + 1;
     setTopicStatus(topic.id, retryTopic && attempts < 3 ? "discovered" : "rejected", retryTopic && attempts < 3 ? `retry after failure: ${error}`.slice(0, 500) : error.slice(0, 500));
     summary.failed += 1;
     summary.notes.push(`${topic.slug}: failed — ${error.slice(0, 160)}`);
+    return false;
   };
-  const reject = (reason: string, score?: number, scoreJson?: string) => {
+  const reject = (reason: string, score?: number, scoreJson?: string): boolean => {
     updateArticle(article.id, { status: "rejected", error: reason.slice(0, 500), ...(score !== undefined ? { score } : {}), ...(scoreJson ? { score_json: scoreJson } : {}) });
     setTopicStatus(topic.id, "rejected", reason.slice(0, 500));
     summary.rejected += 1;
     summary.notes.push(`${topic.slug}: rejected — ${reason.slice(0, 160)}`);
+    return false;
   };
 
   try {
@@ -152,8 +163,9 @@ async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSum
     setTopicStatus(topic.id, "published");
     summary.published += 1;
     summary.notes.push(`${draft.slug}: published, score ${review.total}/100 — ${cfg.siteUrl}/guides/${draft.slug}`);
+    return false;
   } catch (e) {
-    fail(e instanceof Error ? e.message : String(e), true);
+    return fail(e instanceof Error ? e.message : String(e), true);
   }
 }
 
@@ -188,7 +200,8 @@ export async function runContentEngineTick(opts: { force?: boolean } = {}): Prom
     if (startedToday() >= cfg.dailyStartCap) { summary.notes.push(`daily start cap (${cfg.dailyStartCap}) reached`); break; }
     const topic = nextTopic();
     if (!topic) { summary.notes.push("topic queue is empty"); break; }
-    await processTopic(cfg, topic, summary);
+    const providerBlocked = await processTopic(cfg, topic, summary);
+    if (providerBlocked) { summary.notes.push("production paused for this tick: a provider account problem (billing/auth) needs attention"); break; }
   }
 
   logRun("tick", summary);

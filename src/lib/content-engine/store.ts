@@ -81,6 +81,10 @@ export function bumpTopicAttempt(id: number) {
   engineDb().prepare("UPDATE topics SET attempts = attempts + 1, updated_at = ? WHERE id = ?").run(now(), id);
 }
 
+export function setTopicAttempts(id: number, attempts: number) {
+  engineDb().prepare("UPDATE topics SET attempts = ?, updated_at = ? WHERE id = ?").run(Math.max(0, attempts), now(), id);
+}
+
 export function nextTopic(): TopicRow | null {
   const row = engineDb().prepare("SELECT * FROM topics WHERE status = 'discovered' ORDER BY score DESC, priority ASC, id ASC LIMIT 1").get();
   return (row as unknown as TopicRow) || null;

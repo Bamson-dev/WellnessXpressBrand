@@ -94,6 +94,15 @@ export function assembleGuideFile(d: GuideDraft, m: GuideMeta): string {
   return lines.join("\n");
 }
 
+/**
+ * Provider account failures (billing exhausted, key rejected) are not the topic's fault:
+ * the pipeline must not spend a topic's retry attempts on them, and should stop the tick
+ * instead of burning research calls against an account that cannot answer.
+ */
+export function isProviderAccountError(message: string): boolean {
+  return /insufficient[_\s]?balance|insufficient balance|payment required|http 402\b|http 401\b|invalid api key|authentication (failed|error)/i.test(message);
+}
+
 /** Flip the status line of a serialised guide file (used to unpublish when live verification fails). */
 export function withGuideStatus(file: string, status: "draft" | "published"): string {
   return file.replace(/^status: .*$/m, `status: ${status}`);
