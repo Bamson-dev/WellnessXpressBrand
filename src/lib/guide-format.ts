@@ -21,6 +21,7 @@ export type Source = { title: string; url: string };
 export type Guide = {
   slug: string; title: string; description: string; status: string; published: string; updated: string;
   cluster: string; health: boolean; risk: string; reviewed: string; keywords: string[]; products: string[]; sources: Source[]; body: string;
+  image: string; imageAlt: string;
 };
 
 export function parseGuide(slug: string, raw: string): Guide {
@@ -44,6 +45,7 @@ export function parseGuide(slug: string, raw: string): Guide {
     health: s("health") === "true", risk: s("risk") || "high", reviewed: s("reviewed"), keywords: l("keywords"), products: l("products"),
     sources: l("sources").map((x) => { const [title, url] = x.split("|").map((y) => y.trim()); return { title: title || "", url: url || "" }; }),
     body: m ? m[2].trim() : text.trim(),
+    image: s("image"), imageAlt: s("imageAlt"),
   };
 }
 
@@ -85,6 +87,12 @@ export function checkGuide(g: Guide) {
     if (!["low", "high"].includes(g.risk)) errors.push(`unknown risk "${g.risk}" (low or high)`);
     if (g.status === "published" && g.risk !== "low" && !g.reviewed) errors.push("high-risk health guides need a named reviewer before they can publish");
     if (!/\b(doctor|GP|pharmacist|health professional|clinic|hospital)\b/i.test(g.body)) errors.push("health guides must say when to see a doctor or health professional");
+  }
+  if (g.image) {
+    if (!/^[a-f0-9]{24}\.(jpg|png|webp)$/.test(g.image)) errors.push("image must be a media file name (24 hex characters + .jpg/.png/.webp)");
+    if (g.imageAlt.length < 10 || g.imageAlt.length > 160) errors.push(`image alt text is ${g.imageAlt.length} characters (10 to 160)`);
+  } else if (g.imageAlt) {
+    warnings.push("image alt text without an image");
   }
   const words = wordCount(g.body);
   if (words < 600) errors.push(`body is ${words} words (minimum 600)`);

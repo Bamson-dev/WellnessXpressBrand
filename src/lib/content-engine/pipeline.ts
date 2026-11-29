@@ -1,0 +1,215 @@
+import "server-only";
+import { checkGuide, parseGuide } from "@/lib/guide-format";
+import { publishedGuides } from "@/lib/guides";
+import { apiConfigured, engineConfig, type EngineConfig } from "./config";
+import {
+  apiStats, articleBySlug, bumpTopicAttempt, createArticle, logRun, nextTopic, publishedToday,
+  recentArticles, recentRuns, setTopicStatus, staleWorkingArticles, startedToday, statusCounts,
+  topicCount, updateArticle, type TopicRow,
+} from "./store";
+import { discoverTopics, clusterById } from "./topics";
+import { buildResearchPack, citableSources } from "./research";
+import { rewriteDraft, writeDraft, type InternalLink } from "./draft";
+import { reviewDraft, type Review } from "./review";
+import { openaiImage } from "./ai";
+import { saveImageFile, setGuideFileStatus, verifyLive, writeGuideFile } from "./publish";
+import { assembleGuideFile, shingleOverlap, slugify, type GuideDraft } from "./pure";
+
+/*
+ * The pipeline: one scheduler tick discovers topics when the queue runs low, then walks up to
+ * `perTick` topics through research → draft → site quality gate → independent editorial review
+ * (85/100 minimum, no unsupported claims, no safety flags, low risk only) → rewrite loop →
+ * image → publish → live verification. Every outcome is recorded; a failed article never
+ * blocks the queue, and daily caps bound API spend.
+ */
+
+export type TickSummary = {
+  skipped?: string;
+  discovered: number; started: number; published: number; rejected: number; failed: number;
+  notes: string[];
+};
+
+const today = () => new Date(Date.now() + 3_600_000).toISOString().slice(0, 10); // Africa/Lagos
+
+function internalLinks(topic: TopicRow): InternalLink[] {
+  const guides = publishedGuides();
+  const links: InternalLink[] = [];
+  const cluster = clusterById(topic.cluster);
+  if (cluster.pillarSlug && cluster.pillarSlug !== topic.slug) {
+    const pillar = guides.find((g) => g.slug === cluster.pillarSlug);
+    if (pillar) links.push({ href: `/guides/${pillar.slug}`, anchor: pillar.title });
+  }
+  const related = guides.find((g) => g.cluster === topic.cluster && g.slug !== topic.slug && g.slug !== cluster.pillarSlug);
+  if (related) links.push({ href: `/guides/${related.slug}`, anchor: related.title });
+  if (!links.length) links.push({ href: "/guides", anchor: "our guides" });
+  return links;
+}
+
+function gateErrors(draft: GuideDraft, topic: TopicRow, packSources: { title: string; url: string }[]): string[] {
+  const file = assembleGuideFile(draft, {
+    status: "draft", published: today(), updated: today(), cluster: topic.cluster,
+    health: true, risk: "low", products: [], sources: packSources,
+  });
+  const guide = parseGuide(draft.slug, file);
+  const { errors } = checkGuide(guide);
+  const out = [...errors];
+  for (const g of publishedGuides()) {
+    if (shingleOverlap(draft.body, g.body) > 0.25) out.push(`too similar to the existing guide "${g.title}" — restructure and write it in a genuinely different way`);
+  }
+  return out;
+}
+
+async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSummary) {
+  summary.started += 1;
+  setTopicStatus(topic.id, "in_progress");
+  bumpTopicAttempt(topic.id);
+  const existing = articleBySlug(topic.slug);
+  if (existing && existing.status === "published") { setTopicStatus(topic.id, "published"); return; }
+  const article = existing || createArticle(topic.id, topic.slug);
+  if (existing) updateArticle(article.id, { status: "working", error: "" });
+  const fail = (error: string, retryTopic: boolean) => {
+    updateArticle(article.id, { status: "failed", error: error.slice(0, 500) });
+    const attempts = topic.attempts + 1;
+    setTopicStatus(topic.id, retryTopic && attempts < 3 ? "discovered" : "rejected", retryTopic && attempts < 3 ? `retry after failure: ${error}`.slice(0, 500) : error.slice(0, 500));
+    summary.failed += 1;
+    summary.notes.push(`${topic.slug}: failed — ${error.slice(0, 160)}`);
+  };
+  const reject = (reason: string, score?: number, scoreJson?: string) => {
+    updateArticle(article.id, { status: "rejected", error: reason.slice(0, 500), ...(score !== undefined ? { score } : {}), ...(scoreJson ? { score_json: scoreJson } : {}) });
+    setTopicStatus(topic.id, "rejected", reason.slice(0, 500));
+    summary.rejected += 1;
+    summary.notes.push(`${topic.slug}: rejected — ${reason.slice(0, 160)}`);
+  };
+
+  try {
+    const pack = await buildResearchPack(cfg, topic);
+    if (!pack.hasTrusted) return reject("research found no recognised public-health source (who.int, nhs.uk, cdc.gov, nih.gov, nafdac.gov.ng and similar), which this site's health guides require");
+    const sources = citableSources(pack);
+    if (sources.length < 2) return reject("research found fewer than two citable sources");
+
+    const links = internalLinks(topic);
+    let draft = await writeDraft(cfg, topic, pack, links);
+    draft.slug = slugify(topic.keyword);
+    let review: Review | null = null;
+    let passed = false;
+
+    for (let round = 0; round <= cfg.maxRewriteRounds; round += 1) {
+      const errors = gateErrors(draft, topic, sources);
+      if (errors.length) {
+        if (round === cfg.maxRewriteRounds) return reject(`site quality gate failed after ${round} rewrite(s): ${errors.slice(0, 3).join("; ")}`);
+        draft = await rewriteDraft(cfg, topic, pack, links, draft, errors.map((e) => `Fix this formatting/quality problem: ${e}`), []);
+        updateArticle(article.id, { rounds: round + 1 });
+        continue;
+      }
+      review = await reviewDraft(cfg, topic, pack, draft);
+      updateArticle(article.id, {
+        title: draft.title, score: review.total, rounds: round,
+        score_json: JSON.stringify({ scores: review.scores, unsupportedClaims: review.unsupportedClaims, safetyFlags: review.safetyFlags, riskFlag: review.riskFlag }),
+        models_json: JSON.stringify({ writer: cfg.deepseekModel, reviewer: cfg.editorialModel, image: cfg.imageModel, research: "tavily" }),
+      });
+      if (review.riskFlag === "high") return reject("editorial review flagged the subject as high-risk (needs a named human reviewer before it can publish on this site)", review.total, JSON.stringify(review.scores));
+      if (review.safetyFlags.length) {
+        if (round === cfg.maxRewriteRounds) return reject(`safety flags remained after rewrites: ${review.safetyFlags.slice(0, 2).join("; ")}`, review.total);
+      } else if (!review.unsupportedClaims.length && review.total >= cfg.qualityThreshold) {
+        passed = true;
+        break;
+      }
+      if (round === cfg.maxRewriteRounds) {
+        const why = review.unsupportedClaims.length
+          ? `unsupported claims remained: ${review.unsupportedClaims.slice(0, 2).join("; ")}`
+          : `editorial score ${review.total}/100 is below the ${cfg.qualityThreshold}/100 minimum`;
+        return reject(why, review.total, JSON.stringify({ scores: review.scores, instructions: review.rewriteInstructions }));
+      }
+      draft = await rewriteDraft(cfg, topic, pack, links, draft, review.rewriteInstructions, review.unsupportedClaims);
+      updateArticle(article.id, { rounds: round + 1 });
+    }
+    if (!passed || !review) return reject("did not pass the editorial gate");
+
+    // Image: required for publication; failure is retryable, never published around.
+    let imageBuf: Buffer | null = null;
+    for (let attempt = 0; attempt < 2 && !imageBuf; attempt += 1) {
+      try { imageBuf = await openaiImage(cfg, draft.imagePrompt); } catch { imageBuf = null; }
+    }
+    if (!imageBuf) return fail("image generation failed twice", true);
+    const image = saveImageFile(imageBuf);
+    if (draft.imageAlt.length < 10 || draft.imageAlt.length > 160) draft.imageAlt = `${draft.title} — a WellnessXpressBrand guide illustration`.slice(0, 160);
+
+    const file = assembleGuideFile(draft, {
+      status: "published", published: today(), updated: today(), cluster: topic.cluster,
+      health: true, risk: "low", products: [], sources, image,
+    });
+    const finalCheck = checkGuide(parseGuide(draft.slug, file));
+    if (finalCheck.errors.length) return fail(`final file failed the site quality gate: ${finalCheck.errors.slice(0, 2).join("; ")}`, true);
+
+    writeGuideFile(draft.slug, file);
+    updateArticle(article.id, { image, words: finalCheck.words });
+    const verify = await verifyLive(cfg, draft.slug, draft.title, image);
+    if (!verify.ok) {
+      try { setGuideFileStatus(draft.slug, "draft"); } catch { /* file state is recorded either way */ }
+      return fail(`live verification failed (page ${verify.page}, image ${verify.image}, sitemap ${verify.sitemap}): ${verify.error}`, true);
+    }
+    updateArticle(article.id, { status: "published", url: `${cfg.siteUrl}/guides/${draft.slug}`, published_at: new Date().toISOString(), error: "" });
+    setTopicStatus(topic.id, "published");
+    summary.published += 1;
+    summary.notes.push(`${draft.slug}: published, score ${review.total}/100 — ${cfg.siteUrl}/guides/${draft.slug}`);
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e), true);
+  }
+}
+
+export async function runContentEngineTick(opts: { force?: boolean } = {}): Promise<TickSummary> {
+  const cfg = engineConfig();
+  const summary: TickSummary = { discovered: 0, started: 0, published: 0, rejected: 0, failed: 0, notes: [] };
+  if (!cfg.enabled && !opts.force) return { ...summary, skipped: "content engine is disabled (CONTENT_ENGINE_ENABLED is not true)" };
+  const apis = apiConfigured(cfg);
+  if (!apis.tavily || !apis.deepseek || !apis.openai) {
+    summary.notes.push(`missing API configuration: ${Object.entries(apis).filter(([, v]) => !v).map(([k]) => k).join(", ")}`);
+    logRun("tick", summary);
+    return summary;
+  }
+
+  for (const stale of staleWorkingArticles(45)) {
+    updateArticle(stale.id, { status: "failed", error: "stalled mid-production and was reclaimed by a later tick" });
+    summary.notes.push(`${stale.slug}: reclaimed a stalled production attempt`);
+  }
+
+  if (topicCount("discovered") < cfg.discoveryMinQueue) {
+    try {
+      const d = await discoverTopics(cfg, cfg.discoveryPerTick);
+      summary.discovered = d.added;
+      if (d.added) summary.notes.push(`discovery added ${d.added} topic(s) (${d.seedsAdded} from the content calendar, ${d.minedAdded} from live search)`);
+    } catch (e) {
+      summary.notes.push(`discovery failed: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`);
+    }
+  }
+
+  for (let i = 0; i < cfg.perTick; i += 1) {
+    if (publishedToday() >= cfg.dailyPublishTarget) { summary.notes.push(`daily publish target (${cfg.dailyPublishTarget}) reached`); break; }
+    if (startedToday() >= cfg.dailyStartCap) { summary.notes.push(`daily start cap (${cfg.dailyStartCap}) reached`); break; }
+    const topic = nextTopic();
+    if (!topic) { summary.notes.push("topic queue is empty"); break; }
+    await processTopic(cfg, topic, summary);
+  }
+
+  logRun("tick", summary);
+  return summary;
+}
+
+export function engineStatus() {
+  const cfg = engineConfig();
+  return {
+    enabled: cfg.enabled,
+    apis: apiConfigured(cfg),
+    qualityThreshold: cfg.qualityThreshold,
+    dailyPublishTarget: cfg.dailyPublishTarget,
+    publishedToday: publishedToday(),
+    startedToday: startedToday(),
+    counts: statusCounts(),
+    apiStats24h: apiStats(24),
+    recentArticles: recentArticles(12).map((a) => ({
+      slug: a.slug, title: a.title, status: a.status, score: a.score, url: a.url,
+      error: a.error, rounds: a.rounds, updated_at: a.updated_at, published_at: a.published_at,
+    })),
+    recentRuns: recentRuns(6),
+  };
+}

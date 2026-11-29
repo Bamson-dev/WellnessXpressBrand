@@ -16,6 +16,7 @@ export const ADMIN_NAV: { href: string; label: string; perm: Permission }[] = [
   { href: "/admin/promotions", label: "Coupons", perm: "coupons" },
   { href: "/admin/banners", label: "Banners", perm: "banners" },
   { href: "/admin/seo", label: "SEO", perm: "seo" },
+  { href: "/admin/content-engine", label: "Content Engine", perm: "seo" },
   { href: "/admin/reviews", label: "Reviews", perm: "reviews" },
   { href: "/admin/analytics", label: "Analytics", perm: "analytics" },
   { href: "/admin/messages", label: "Messages", perm: "messages" },

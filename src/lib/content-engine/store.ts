@@ -1,0 +1,169 @@
+import "server-only";
+import fs from "fs";
+import path from "path";
+
+/*
+ * Content engine state: a dedicated SQLite file inside DATA_DIR (the persistent volume), separate
+ * from the store's own database so the engine can never disturb orders or customers.
+ * Tables: topics (the content queue), articles (every production attempt and its outcome),
+ * runs (tick/discovery summaries), api_log (provider call outcomes for health and cost control).
+ */
+
+/* node:sqlite is built into Node 22; load it the same way src/lib/db.ts does so webpack leaves it alone. */
+declare const __non_webpack_require__: NodeRequire;
+type Stmt = {
+  run: (...p: unknown[]) => { changes: number | bigint; lastInsertRowid: number | bigint };
+  get: (...p: unknown[]) => Record<string, unknown> | undefined;
+  all: (...p: unknown[]) => Record<string, unknown>[];
+};
+type DB = { exec: (sql: string) => void; prepare: (sql: string) => Stmt; close: () => void };
+
+export const ENGINE_DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), "data");
+export const ENGINE_GUIDES_DIR = path.join(ENGINE_DATA_DIR, "content-guides");
+
+let cached: DB | null = null;
+
+export function engineDb(): DB {
+  if (cached) return cached;
+  fs.mkdirSync(ENGINE_DATA_DIR, { recursive: true });
+  fs.mkdirSync(ENGINE_GUIDES_DIR, { recursive: true });
+  const req = typeof __non_webpack_require__ === "function" ? __non_webpack_require__ : require;
+  const { DatabaseSync } = req("node:sqlite") as { DatabaseSync: new (p: string) => DB };
+  const db = new DatabaseSync(path.join(ENGINE_DATA_DIR, "content-engine.db"));
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS topics (
+      id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL, keyword TEXT NOT NULL,
+      cluster TEXT NOT NULL, intent TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'tavily',
+      priority INTEGER NOT NULL DEFAULT 3, score INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'discovered', reason TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS articles (
+      id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'working', score INTEGER, score_json TEXT NOT NULL DEFAULT '',
+      words INTEGER NOT NULL DEFAULT 0, image TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+      error TEXT NOT NULL DEFAULT '', rounds INTEGER NOT NULL DEFAULT 0, models_json TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, published_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS api_log (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, ok INTEGER NOT NULL, ms INTEGER NOT NULL, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_topics_status ON topics(status, score DESC);
+    CREATE INDEX IF NOT EXISTS idx_articles_status ON articles(status, created_at DESC);
+  `);
+  cached = db;
+  return db;
+}
+
+const now = () => new Date().toISOString();
+/** Africa/Lagos date (UTC+1, no DST) as YYYY-MM-DD, for daily caps. */
+export const lagosDay = (d = new Date()) => new Date(d.getTime() + 3_600_000).toISOString().slice(0, 10);
+
+export type TopicRow = {
+  id: number; slug: string; title: string; keyword: string; cluster: string; intent: string;
+  source: string; priority: number; score: number; status: string; reason: string; attempts: number;
+  created_at: string; updated_at: string;
+};
+
+export function addTopic(t: Omit<TopicRow, "id" | "reason" | "attempts" | "created_at" | "updated_at">): boolean {
+  const db = engineDb();
+  const r = db.prepare(
+    "INSERT OR IGNORE INTO topics (slug, title, keyword, cluster, intent, source, priority, score, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+  ).run(t.slug, t.title, t.keyword, t.cluster, t.intent, t.source, t.priority, t.score, t.status, now(), now());
+  return Number(r.changes) > 0;
+}
+
+export function setTopicStatus(id: number, status: string, reason = "") {
+  engineDb().prepare("UPDATE topics SET status = ?, reason = ?, updated_at = ? WHERE id = ?").run(status, reason.slice(0, 500), now(), id);
+}
+
+export function bumpTopicAttempt(id: number) {
+  engineDb().prepare("UPDATE topics SET attempts = attempts + 1, updated_at = ? WHERE id = ?").run(now(), id);
+}
+
+export function nextTopic(): TopicRow | null {
+  const row = engineDb().prepare("SELECT * FROM topics WHERE status = 'discovered' ORDER BY score DESC, priority ASC, id ASC LIMIT 1").get();
+  return (row as unknown as TopicRow) || null;
+}
+
+export function topicCount(status: string): number {
+  return Number(engineDb().prepare("SELECT COUNT(*) n FROM topics WHERE status = ?").get(status)?.n || 0);
+}
+
+export function allTopics(): TopicRow[] {
+  return engineDb().prepare("SELECT * FROM topics ORDER BY id ASC").all() as unknown as TopicRow[];
+}
+
+export type ArticleRow = {
+  id: number; topic_id: number; slug: string; title: string; status: string; score: number | null;
+  score_json: string; words: number; image: string; url: string; error: string; rounds: number;
+  models_json: string; created_at: string; updated_at: string; published_at: string;
+};
+
+export function createArticle(topicId: number, slug: string): ArticleRow {
+  const db = engineDb();
+  const r = db.prepare("INSERT INTO articles (topic_id, slug, created_at, updated_at) VALUES (?,?,?,?)").run(topicId, slug, now(), now());
+  return db.prepare("SELECT * FROM articles WHERE id = ?").get(Number(r.lastInsertRowid)) as unknown as ArticleRow;
+}
+
+export function updateArticle(id: number, patch: Partial<Omit<ArticleRow, "id" | "topic_id" | "slug" | "created_at">>) {
+  const keys = Object.keys(patch);
+  if (!keys.length) return;
+  const sql = `UPDATE articles SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`;
+  engineDb().prepare(sql).run(...keys.map((k) => (patch as Record<string, unknown>)[k]), now(), id);
+}
+
+export function articleBySlug(slug: string): ArticleRow | null {
+  const row = engineDb().prepare("SELECT * FROM articles WHERE slug = ?").get(slug);
+  return (row as unknown as ArticleRow) || null;
+}
+
+export function recentArticles(limit = 20): ArticleRow[] {
+  return engineDb().prepare("SELECT * FROM articles ORDER BY id DESC LIMIT ?").all(limit) as unknown as ArticleRow[];
+}
+
+export function staleWorkingArticles(olderThanMinutes: number): ArticleRow[] {
+  const cutoff = new Date(Date.now() - olderThanMinutes * 60_000).toISOString();
+  return engineDb().prepare("SELECT * FROM articles WHERE status = 'working' AND updated_at < ?").all(cutoff) as unknown as ArticleRow[];
+}
+
+/** Today at 00:00 Africa/Lagos, expressed as a UTC ISO string to compare with stored timestamps. */
+const lagosMidnightUtc = () => new Date(`${lagosDay()}T00:00:00+01:00`).toISOString();
+
+export function publishedToday(): number {
+  return Number(engineDb().prepare("SELECT COUNT(*) n FROM articles WHERE status = 'published' AND published_at >= ?").get(lagosMidnightUtc())?.n || 0);
+}
+
+export function startedToday(): number {
+  return Number(engineDb().prepare("SELECT COUNT(*) n FROM articles WHERE created_at >= ?").get(lagosMidnightUtc())?.n || 0);
+}
+
+export function logRun(kind: string, summary: unknown) {
+  engineDb().prepare("INSERT INTO runs (kind, summary, created_at) VALUES (?,?,?)").run(kind, JSON.stringify(summary).slice(0, 4000), now());
+}
+
+export function recentRuns(limit = 10): { kind: string; summary: string; created_at: string }[] {
+  return engineDb().prepare("SELECT kind, summary, created_at FROM runs ORDER BY id DESC LIMIT ?").all(limit) as unknown as { kind: string; summary: string; created_at: string }[];
+}
+
+export function logApi(provider: string, ok: boolean, ms: number, error = "") {
+  try {
+    engineDb().prepare("INSERT INTO api_log (provider, ok, ms, error, created_at) VALUES (?,?,?,?,?)").run(provider, ok ? 1 : 0, Math.round(ms), error.slice(0, 300), now());
+  } catch { /* logging must never break the pipeline */ }
+}
+
+export function apiStats(hours = 24): { provider: string; calls: number; failures: number }[] {
+  const cutoff = new Date(Date.now() - hours * 3_600_000).toISOString();
+  return engineDb().prepare(
+    "SELECT provider, COUNT(*) calls, SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) failures FROM api_log WHERE created_at > ? GROUP BY provider ORDER BY provider",
+  ).all(cutoff) as unknown as { provider: string; calls: number; failures: number }[];
+}
+
+export function statusCounts(): { topics: Record<string, number>; articles: Record<string, number> } {
+  const db = engineDb();
+  const topics: Record<string, number> = {};
+  for (const r of db.prepare("SELECT status, COUNT(*) n FROM topics GROUP BY status").all()) topics[String(r.status)] = Number(r.n);
+  const articles: Record<string, number> = {};
+  for (const r of db.prepare("SELECT status, COUNT(*) n FROM articles GROUP BY status").all()) articles[String(r.status)] = Number(r.n);
+  return { topics, articles };
+}

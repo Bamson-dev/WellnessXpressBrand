@@ -11,7 +11,7 @@ export async function generateMetadata(props: { params: Promise<{ slug: string }
   if (!g) return { title: "Guide not found", robots: { index: false } };
   return {
     title: g.title, description: g.description, alternates: { canonical: `/guides/${g.slug}` },
-    openGraph: { type: "article", title: g.title, description: g.description, url: `${site.url}/guides/${g.slug}`, publishedTime: g.published, modifiedTime: g.updated },
+    openGraph: { type: "article", title: g.title, description: g.description, url: `${site.url}/guides/${g.slug}`, publishedTime: g.published, modifiedTime: g.updated, ...(g.image ? { images: [{ url: `${site.url}/media/${g.image}`, alt: g.imageAlt }] } : {}) },
   };
 }
 
@@ -29,7 +29,7 @@ export default async function GuidePage(props: { params: Promise<{ slug: string 
     datePublished: g.published, dateModified: g.updated, inLanguage: "en-NG",
     author: { "@type": "Organization", name: site.name, url: site.url },
     publisher: { "@type": "Organization", name: site.name, url: site.url, logo: { "@type": "ImageObject", url: `${site.url}/brand/logo-1000.webp` } },
-    image: [`${site.url}/og.jpg`],
+    image: [g.image ? `${site.url}/media/${g.image}` : `${site.url}/og.jpg`],
     citation: g.sources.map((s) => ({ "@type": "CreativeWork", name: s.title, url: s.url })),
   };
   const crumbs = { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
@@ -44,6 +44,7 @@ export default async function GuidePage(props: { params: Promise<{ slug: string 
         <h1 className="text-3xl leading-tight sm:text-4xl">{g.title}</h1>
         <p className="mt-3 text-lg text-neutral-700">{g.description}</p>
         <p className="mt-4 text-sm text-neutral-500">By {site.name}. Published {fmt(g.published)}{g.updated !== g.published ? `, updated ${fmt(g.updated)}` : ""}.{g.reviewed ? ` Fact-checked by ${g.reviewed}.` : ""}</p>
+        {g.image ? <img src={`/media/${g.image}`} alt={g.imageAlt} className="mt-6 aspect-[3/2] w-full rounded-2xl object-cover" /> : null}
         {toc.length > 2 ? (
           <nav aria-label="On this page" className="mt-6 rounded-xl border border-neutral-200 p-4">
             <p className="text-sm font-bold uppercase tracking-wider text-ink">On this page</p>
