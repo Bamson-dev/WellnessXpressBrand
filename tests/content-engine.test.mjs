@@ -7,7 +7,7 @@
  * (src/lib/guide-format.ts checkGuide) while a risky-claim guide fails it.
  */
 import assert from "node:assert";
-import { slugify, titleSimilarity, shingleOverlap, clampScores, sumScores, scoreCandidate, assembleGuideFile, withGuideStatus } from "../src/lib/content-engine/pure.ts";
+import { slugify, titleSimilarity, shingleOverlap, clampScores, sumScores, scoreCandidate, assembleGuideFile, withGuideStatus, isProviderAccountError } from "../src/lib/content-engine/pure.ts";
 import { parseGuide, checkGuide } from "../src/lib/guide-format.ts";
 
 let passed = 0;
@@ -92,6 +92,13 @@ t("withGuideStatus flips a published file back to draft", () => {
   const file = assembleGuideFile(draft, meta);
   const flipped = withGuideStatus(file, "draft");
   assert.equal(parseGuide("test-guide", flipped).status, "draft");
+});
+
+t("provider account errors are recognised (billing/auth are not topic failures)", () => {
+  assert.ok(isProviderAccountError('HTTP 402 from api.deepseek.com: {"error":{"message":"Insufficient Balance","type":"insufficient_balance_error"}}'));
+  assert.ok(isProviderAccountError("HTTP 401 from api.openai.com: invalid api key"));
+  assert.ok(!isProviderAccountError("HTTP 500 from api.tavily.com: internal error"));
+  assert.ok(!isProviderAccountError("research found no recognised public-health source"));
 });
 
 console.log(`\n${passed} content-engine tests passed`);
