@@ -9,14 +9,29 @@ import { checkGuide, parseGuide, type Guide } from "@/lib/guide-format";
  * Drafts and guides that fail the gate never render and never enter the sitemap.
  */
 const DIR = path.join(process.cwd(), "content", "guides");
+/* The autonomous content engine publishes into DATA_DIR/content-guides (persistent volume), so its guides
+ * survive redeploys without a code change. Repo guides win on a slug conflict: a human-committed file is
+ * always the more deliberate version. */
+const ENGINE_DIR = path.join(process.env.DATA_DIR || path.join(process.cwd(), "data"), "content-guides");
 
 let cache: { at: number; guides: Guide[] } | null = null;
 
+function readDir(dir: string): Guide[] {
+  let files: string[] = [];
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".md")); } catch { return []; }
+  const out: Guide[] = [];
+  for (const f of files) {
+    try { out.push(parseGuide(f.replace(/\.md$/, ""), fs.readFileSync(path.join(dir, f), "utf8"))); } catch { /* skip unreadable file */ }
+  }
+  return out;
+}
+
 function load(): Guide[] {
   if (cache && Date.now() - cache.at < 60_000) return cache.guides;
-  let files: string[] = [];
-  try { files = fs.readdirSync(DIR).filter((f) => f.endsWith(".md")); } catch { files = []; }
-  const guides = files.map((f) => parseGuide(f.replace(/\.md$/, ""), fs.readFileSync(path.join(DIR, f), "utf8")));
+  const bySlug = new Map<string, Guide>();
+  for (const g of readDir(ENGINE_DIR)) bySlug.set(g.slug, g);
+  for (const g of readDir(DIR)) bySlug.set(g.slug, g);
+  const guides = [...bySlug.values()];
   cache = { at: Date.now(), guides };
   return guides;
 }

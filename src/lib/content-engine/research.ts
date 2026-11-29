@@ -1,0 +1,72 @@
+import "server-only";
+import { TRUSTED_HEALTH_DOMAINS } from "@/lib/guide-format";
+import type { EngineConfig } from "./config";
+import { tavilyExtract, tavilySearch, type TavilyResult } from "./ai";
+import { isTrusted } from "./topics";
+import type { TopicRow } from "./store";
+
+/*
+ * Research stage. For every topic the engine gathers multiple independent sources through Tavily,
+ * prefers recognised public-health sources, and extracts the actual page text of the strongest
+ * results. Only sources returned here may ever be cited by the finished guide — the drafter and
+ * the reviewer both work from this pack, so nothing can be cited that was not actually retrieved.
+ */
+
+export type ResearchSource = { title: string; url: string; trusted: boolean; snippet: string };
+export type ResearchPack = {
+  sources: ResearchSource[];
+  /** Source notes for the writer/reviewer: per-source extracted text or snippet, clearly fenced as data. */
+  notes: string;
+  hasTrusted: boolean;
+  /** Titles of the top-ranking existing results, so the writer can see what the article must add beyond them. */
+  topTitles: string[];
+};
+
+export async function buildResearchPack(cfg: EngineConfig, topic: TopicRow): Promise<ResearchPack> {
+  const queries = [
+    topic.keyword,
+    `${topic.keyword} Nigeria`,
+    topic.title,
+  ];
+  const byUrl = new Map<string, TavilyResult & { trusted: boolean }>();
+  for (const q of queries) {
+    const results = await tavilySearch(cfg, q, 7);
+    for (const r of results) {
+      if (!r.url || !/^https:\/\//.test(r.url)) continue;
+      const prev = byUrl.get(r.url);
+      if (!prev || r.score > prev.score) byUrl.set(r.url, { ...r, trusted: isTrusted(r.url) });
+    }
+  }
+  // One targeted pass over recognised public-health domains so health guides can meet the site's source rule.
+  const trustedResults = await tavilySearch(cfg, topic.keyword, 5, TRUSTED_HEALTH_DOMAINS).catch(() => []);
+  for (const r of trustedResults) {
+    if (r.url && /^https:\/\//.test(r.url)) byUrl.set(r.url, { ...r, trusted: true });
+  }
+
+  const ranked = [...byUrl.values()].sort((a, b) => Number(b.trusted) - Number(a.trusted) || b.score - a.score);
+  const topTitles = ranked.slice(0, 8).map((r) => r.title).filter(Boolean);
+
+  const extractUrls = ranked.slice(0, 6).map((r) => r.url);
+  const extracted = new Map<string, string>();
+  try {
+    for (const e of await tavilyExtract(cfg, extractUrls)) extracted.set(e.url, e.content);
+  } catch { /* snippets still give the writer grounded material */ }
+
+  const chosen = ranked.slice(0, 8);
+  const sources: ResearchSource[] = chosen.map((r) => ({
+    title: r.title || r.url, url: r.url, trusted: r.trusted, snippet: (r.content || "").slice(0, 400),
+  }));
+
+  const notes = chosen.map((r, i) => {
+    const text = extracted.get(r.url) || r.content || "";
+    return `SOURCE ${i + 1}${r.trusted ? " (recognised public-health source)" : ""}: ${r.title}\nURL: ${r.url}\n${text.slice(0, 2600)}`;
+  }).join("\n\n---\n\n").slice(0, 16_000);
+
+  return { sources, notes, hasTrusted: sources.some((s) => s.trusted), topTitles };
+}
+
+/** The sources that go into the guide's front matter: trusted first, at most five, at least two when available. */
+export function citableSources(pack: ResearchPack): { title: string; url: string }[] {
+  const sorted = [...pack.sources].sort((a, b) => Number(b.trusted) - Number(a.trusted));
+  return sorted.slice(0, 5).map((s) => ({ title: s.title.replace(/\s*\|\s*/g, " — ").slice(0, 120), url: s.url }));
+}

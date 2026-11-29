@@ -1,0 +1,129 @@
+/*
+ * Pure helpers for the content engine. No imports and no I/O, so the test script can load this file
+ * directly (node --experimental-strip-types tests/content-engine.test.mjs) and CI can check the rules
+ * without any API keys.
+ */
+
+export const slugify = (s: string) =>
+  s.toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80).replace(/-+$/g, "");
+
+const tokens = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9\s]+/g, " ").split(/\s+/).filter((w) => w.length > 2));
+
+/** Jaccard similarity of the meaningful words in two titles/keywords (0..1). */
+export function titleSimilarity(a: string, b: string): number {
+  const x = tokens(a), y = tokens(b);
+  if (!x.size || !y.size) return 0;
+  let hit = 0;
+  for (const w of x) if (y.has(w)) hit += 1;
+  return hit / (x.size + y.size - hit);
+}
+
+/** Word-shingle (5-gram) overlap of a draft body against an existing text (0..1). Used as an originality guard. */
+export function shingleOverlap(body: string, other: string, n = 5): number {
+  const words = (t: string) => t.toLowerCase().replace(/[^a-z0-9\s]+/g, " ").split(/\s+/).filter(Boolean);
+  const shingles = (t: string) => {
+    const w = words(t); const set = new Set<string>();
+    for (let i = 0; i + n <= w.length; i += 1) set.add(w.slice(i, i + n).join(" "));
+    return set;
+  };
+  const a = shingles(body), b = shingles(other);
+  if (!a.size || !b.size) return 0;
+  let hit = 0;
+  for (const s of a) if (b.has(s)) hit += 1;
+  return hit / a.size;
+}
+
+export type RubricScores = {
+  research: number; originality: number; intent: number; depth: number;
+  readability: number; seo: number; accuracy: number;
+};
+
+/** The editorial rubric from the owner's directive. Maxima sum to 100. */
+export const RUBRIC_MAX: RubricScores = { research: 20, originality: 20, intent: 15, depth: 15, readability: 10, seo: 10, accuracy: 10 };
+
+export function clampScores(raw: Partial<Record<keyof RubricScores, unknown>>): RubricScores {
+  const out = {} as RubricScores;
+  (Object.keys(RUBRIC_MAX) as (keyof RubricScores)[]).forEach((k) => {
+    const v = Number(raw[k]);
+    out[k] = Number.isFinite(v) ? Math.max(0, Math.min(RUBRIC_MAX[k], Math.round(v))) : 0;
+  });
+  return out;
+}
+
+export const sumScores = (s: RubricScores) => Object.values(s).reduce((a, b) => a + b, 0);
+
+export type GuideDraft = {
+  slug: string; title: string; description: string; keywords: string[];
+  body: string; imagePrompt: string; imageAlt: string;
+};
+
+export type GuideMeta = {
+  status: "draft" | "published";
+  published: string; updated: string;
+  cluster: string; health: boolean; risk: "low" | "high";
+  products: string[];
+  sources: { title: string; url: string }[];
+  image?: string;
+};
+
+/** Serialise a guide into the exact Markdown file format the store renders (see src/lib/guide-format.ts). */
+export function assembleGuideFile(d: GuideDraft, m: GuideMeta): string {
+  const list = (items: string[]) => items.map((x) => `  - ${x}`).join("\n");
+  const lines = [
+    "---",
+    `title: ${d.title}`,
+    `description: ${d.description}`,
+    `status: ${m.status}`,
+    `published: ${m.published}`,
+    `updated: ${m.updated}`,
+    `cluster: ${m.cluster}`,
+    `health: ${m.health ? "true" : "false"}`,
+    `risk: ${m.risk}`,
+    "keywords:",
+    list(d.keywords),
+    "products:",
+    ...(m.products.length ? [list(m.products)] : []),
+    "sources:",
+    list(m.sources.map((s) => `${s.title} | ${s.url}`)),
+    ...(m.image ? [`image: ${m.image}`, `imageAlt: ${d.imageAlt}`] : []),
+    "---",
+    "",
+    d.body.trim(),
+    "",
+  ];
+  return lines.join("\n");
+}
+
+/** Flip the status line of a serialised guide file (used to unpublish when live verification fails). */
+export function withGuideStatus(file: string, status: "draft" | "published"): string {
+  return file.replace(/^status: .*$/m, `status: ${status}`);
+}
+
+/**
+ * Opportunity score for a discovered topic candidate (0..100).
+ * Signals only — no search volumes are invented. Seed topics carry the priority the content
+ * calendar (docs/seo/topic-clusters.md) already assigned them.
+ */
+export function scoreCandidate(input: {
+  source: "seed" | "tavily";
+  priority?: number; // 1 (highest) .. 3, seed topics only
+  trustedSource: boolean;
+  nigerianContext: boolean;
+  questionForm: boolean;
+  resultCount: number;
+}): number {
+  let s: number;
+  if (input.source === "seed") {
+    s = input.priority === 1 ? 72 : input.priority === 2 ? 62 : 52;
+    if (input.trustedSource) s += 8;
+    if (input.resultCount >= 5) s += 5;
+  } else {
+    s = 40;
+    if (input.trustedSource) s += 15;
+    if (input.nigerianContext) s += 10;
+    if (input.questionForm) s += 10;
+    if (input.resultCount >= 5) s += 10;
+    else if (input.resultCount >= 3) s += 5;
+  }
+  return Math.max(0, Math.min(100, s));
+}
