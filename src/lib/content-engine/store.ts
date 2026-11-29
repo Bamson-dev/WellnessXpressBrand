@@ -90,6 +90,10 @@ export function nextTopic(): TopicRow | null {
   return (row as unknown as TopicRow) || null;
 }
 
+export function rejectedTopics(): TopicRow[] {
+  return engineDb().prepare("SELECT * FROM topics WHERE status = 'rejected' ORDER BY id ASC").all() as unknown as TopicRow[];
+}
+
 export function topicCount(status: string): number {
   return Number(engineDb().prepare("SELECT COUNT(*) n FROM topics WHERE status = ?").get(status)?.n || 0);
 }

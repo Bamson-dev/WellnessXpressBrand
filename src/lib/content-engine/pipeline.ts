@@ -4,7 +4,7 @@ import { publishedGuides } from "@/lib/guides";
 import { apiConfigured, engineConfig, type EngineConfig } from "./config";
 import {
   apiStats, articleBySlug, bumpTopicAttempt, createArticle, logRun, nextTopic, publishedToday,
-  recentArticles, recentRuns, setTopicAttempts, setTopicStatus, staleWorkingArticles, startedToday, statusCounts,
+  recentArticles, recentRuns, rejectedTopics, setTopicAttempts, setTopicStatus, staleWorkingArticles, startedToday, statusCounts,
   topicCount, updateArticle, type TopicRow,
 } from "./store";
 import { discoverTopics, clusterById } from "./topics";
@@ -183,6 +183,16 @@ export async function runContentEngineTick(opts: { force?: boolean } = {}): Prom
   for (const stale of staleWorkingArticles(45)) {
     updateArticle(stale.id, { status: "failed", error: "stalled mid-production and was reclaimed by a later tick" });
     summary.notes.push(`${stale.slug}: reclaimed a stalled production attempt`);
+  }
+
+  // Self-heal: topics rejected solely because of a provider account problem (billing/auth) were
+  // never judged on quality. Restore them to the queue with a clean attempt count.
+  for (const t of rejectedTopics()) {
+    if (isProviderAccountError(t.reason)) {
+      setTopicAttempts(t.id, 0);
+      setTopicStatus(t.id, "discovered", "restored: the earlier rejection was caused by a provider account problem, not by content quality");
+      summary.notes.push(`${t.slug}: restored to the queue (earlier rejection was a provider account problem)`);
+    }
   }
 
   if (topicCount("discovered") < cfg.discoveryMinQueue) {
