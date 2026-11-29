@@ -100,7 +100,16 @@ export function assembleGuideFile(d: GuideDraft, m: GuideMeta): string {
  * instead of burning research calls against an account that cannot answer.
  */
 export function isProviderAccountError(message: string): boolean {
-  return /insufficient[_\s]?balance|insufficient balance|payment required|http 402\b|http 401\b|invalid api key|authentication (failed|error)/i.test(message);
+  const m = (message || "").toLowerCase();
+  if (/insufficient[_\s]?balance|insufficient[_\s]?quota|insufficient credits/.test(m)) return true;
+  if (m.includes("no credits remaining") || m.includes("exceeded your current quota")) return true;
+  if (m.includes("payment required") || /\bhttp 402\b/.test(m)) return true;
+  if (/\bhttp 401\b/.test(m) || m.includes("invalid api key") || m.includes("incorrect api key")) return true;
+  if (/authentication (failed|error)/.test(m)) return true;
+  // Quota/billing exhaustion often arrives as HTTP 429 (e.g. OpenAI "no credits remaining");
+  // a plain rate-limit 429 without billing language is transient and does not qualify.
+  if (/\bhttp 429\b/.test(m) && /(quota|credit|billing)/.test(m)) return true;
+  return false;
 }
 
 /** Flip the status line of a serialised guide file (used to unpublish when live verification fails). */

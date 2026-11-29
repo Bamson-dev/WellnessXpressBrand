@@ -97,6 +97,9 @@ t("withGuideStatus flips a published file back to draft", () => {
 t("provider account errors are recognised (billing/auth are not topic failures)", () => {
   assert.ok(isProviderAccountError('HTTP 402 from api.deepseek.com: {"error":{"message":"Insufficient Balance","type":"insufficient_balance_error"}}'));
   assert.ok(isProviderAccountError("HTTP 401 from api.openai.com: invalid api key"));
+  assert.ok(isProviderAccountError('HTTP 429 from api.openai.com: {"error":{"message":"You have no credits remaining. Add credits to continue using the API","type":"insufficient_quota"}}'));
+  assert.ok(isProviderAccountError("HTTP 429 from api.openai.com: You exceeded your current quota, please check your plan and billing details"));
+  assert.ok(!isProviderAccountError("HTTP 429 from api.openai.com: Rate limit reached for gpt-4o, please retry in 20s"));
   assert.ok(!isProviderAccountError("HTTP 500 from api.tavily.com: internal error"));
   assert.ok(!isProviderAccountError("research found no recognised public-health source"));
 });
