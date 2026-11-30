@@ -7,7 +7,7 @@
  * (src/lib/guide-format.ts checkGuide) while a risky-claim guide fails it.
  */
 import assert from "node:assert";
-import { slugify, titleSimilarity, shingleOverlap, clampScores, sumScores, scoreCandidate, assembleGuideFile, withGuideStatus, isProviderAccountError, pickTopicBalanced, conversionSection, PRODUCTS_BY_CLUSTER, STORE_WHATSAPP, researchPacing, tierForPriority, capTier, providerChain, breakerAfterFailure, parseDdgHtml, normalizeSearxng, htmlToText } from "../src/lib/content-engine/pure.ts";
+import { slugify, titleSimilarity, shingleOverlap, clampScores, sumScores, scoreCandidate, assembleGuideFile, withGuideStatus, isProviderAccountError, pickTopicBalanced, conversionSection, PRODUCTS_BY_CLUSTER, STORE_WHATSAPP, researchPacing, tierForPriority, capTier, providerChain, breakerAfterFailure, parseDdgHtml, normalizeSearxng, htmlToText, trustedPassQueries } from "../src/lib/content-engine/pure.ts";
 import { parseGuide, checkGuide } from "../src/lib/guide-format.ts";
 
 let passed = 0;
@@ -233,4 +233,13 @@ t("local HTML extraction strips chrome and keeps readable text", () => {
   assert.ok(text.includes("Real content about weight loss."));
   assert.ok(text.includes("Second paragraph & more."));
   assert.ok(!text.includes("menu") && !text.includes("var a=1") && !text.includes("bye"));
+});
+
+t("trusted pass fans out one site query per domain for filter-less providers", () => {
+  const qs = trustedPassQueries("bloating after eating", ["who.int", "nhs.uk", "cdc.gov", "nih.gov", "mayoclinic.org"]);
+  assert.deepEqual(qs, [
+    "bloating after eating site:who.int",
+    "bloating after eating site:nhs.uk",
+    "bloating after eating site:cdc.gov",
+  ]);
 });

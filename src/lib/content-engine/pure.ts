@@ -311,3 +311,12 @@ export function htmlToText(html: string): string {
     .replace(/\n\s*\n+/g, "\n")
     .trim();
 }
+
+/**
+ * Trusted-source pass planning for providers without a native domain filter
+ * (SearXNG, DDG): one query per trusted domain — metasearch engines honour a single
+ * site: operator far more reliably than an OR chain of them. Capped at 3 domains.
+ */
+export function trustedPassQueries(query: string, domains: string[], cap = 3): string[] {
+  return domains.slice(0, cap).map((d) => `${query} site:${d}`);
+}
