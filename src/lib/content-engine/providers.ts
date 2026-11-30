@@ -5,7 +5,7 @@ import { tavilyExtract, tavilySearch, type TavilyResult } from "./ai";
 import {
   getProviderHealth, getResearchCache, incMetaCounter, logApi, recordProviderFailure, recordProviderSuccess, setResearchCache,
 } from "./store";
-import { htmlToText, isProviderAccountError, normalizeSearxng, parseDdgHtml, providerChain } from "./pure";
+import { htmlToText, isProviderAccountError, normalizeSearxng, parseDdgHtml, providerChain, trustedPassQueries } from "./pure";
 
 /*
  * Research provider orchestration (owner directive 2026-11-30: zero-cost backup research).
@@ -57,24 +57,45 @@ async function fetchText(url: string, timeoutMs: number): Promise<string> {
 const withSiteFilter = (query: string, includeDomains?: string[]) =>
   includeDomains && includeDomains.length ? `${query} ${includeDomains.map((d) => `site:${d}`).join(" OR ")}` : query;
 
+async function searxngOnce(cfg: EngineConfig, query: string, maxResults: number): Promise<TavilyResult[]> {
+  const u = new URL(`${cfg.searxngUrl}/search`);
+  u.searchParams.set("q", query);
+  u.searchParams.set("format", "json");
+  u.searchParams.set("language", "en");
+  u.searchParams.set("safesearch", "1");
+  const text = await fetchText(u.toString(), 25_000);
+  return normalizeSearxng(JSON.parse(text) as Parameters<typeof normalizeSearxng>[0], maxResults);
+}
+
+async function ddgOnce(query: string, maxResults: number): Promise<TavilyResult[]> {
+  const html = await fetchText(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, 20_000);
+  return parseDdgHtml(html).slice(0, maxResults).map((r, i, arr) => ({
+    title: r.title, url: r.url, content: r.snippet, score: Math.max(0.1, 1 - i / Math.max(1, arr.length)),
+  }));
+}
+
 async function searchVia(cfg: EngineConfig, p: ResearchProviderName, query: string, maxResults: number, includeDomains?: string[]): Promise<TavilyResult[]> {
   if (p === "tavily") return tavilySearch(cfg, query, maxResults, includeDomains);
-  if (p === "searxng") {
-    return timedAs("searxng", async () => {
-      const u = new URL(`${cfg.searxngUrl}/search`);
-      u.searchParams.set("q", withSiteFilter(query, includeDomains));
-      u.searchParams.set("format", "json");
-      u.searchParams.set("language", "en");
-      u.searchParams.set("safesearch", "1");
-      const text = await fetchText(u.toString(), 25_000);
-      return normalizeSearxng(JSON.parse(text) as Parameters<typeof normalizeSearxng>[0], maxResults);
-    });
-  }
-  return timedAs("ddg", async () => {
-    const html = await fetchText(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(withSiteFilter(query, includeDomains))}`, 20_000);
-    return parseDdgHtml(html).slice(0, maxResults).map((r, i, arr) => ({
-      title: r.title, url: r.url, content: r.snippet, score: Math.max(0.1, 1 - i / Math.max(1, arr.length)),
-    }));
+  const once = p === "searxng" ? (q: string, n: number) => searxngOnce(cfg, q, n) : ddgOnce;
+  return timedAs(p, async () => {
+    if (includeDomains && includeDomains.length) {
+      // Trusted-source pass: one site: query per domain (OR chains are unreliable on
+      // metasearch engines — live evidence 2026-11-30: the OR chain returned no
+      // trusted sources at all and topics were rejected at the research gate).
+      const merged: TavilyResult[] = [];
+      const seen = new Set<string>();
+      for (const q of trustedPassQueries(query, includeDomains)) {
+        try {
+          for (const r of await once(q, 2)) {
+            if (!seen.has(r.url)) { seen.add(r.url); merged.push(r); }
+          }
+        } catch { /* one dead domain query must not sink the pass */ }
+        if (merged.length >= 3) break;
+      }
+      if (merged.length) return merged;
+      return once(withSiteFilter(query, includeDomains), maxResults);
+    }
+    return once(query, maxResults);
   });
 }
 
