@@ -114,6 +114,10 @@ export function isProviderAccountError(message: string): boolean {
   // Tavily plan usage limits arrive as HTTP 432 with "usage limit" / "exceeds your plan"
   // language (first seen in production 2026-11-30) — a plan ceiling, not a topic failure.
   if (/\bhttp 432\b/.test(m) || m.includes("usage limit") || m.includes("exceeds your plan")) return true;
+  // Every research provider inside a circuit-breaker cooldown is a provider-side
+  // condition, not a topic failure — park the topic instead of burning its attempts
+  // (verified live 2026-11-30 when all three breakers were open at once).
+  if (m.includes("all research providers are unavailable")) return true;
   return false;
 }
 
