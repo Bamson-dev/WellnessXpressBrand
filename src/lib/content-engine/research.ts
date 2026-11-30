@@ -2,7 +2,8 @@ import "server-only";
 import { TRUSTED_HEALTH_DOMAINS } from "@/lib/guide-format";
 import { publishedGuides } from "@/lib/guides";
 import type { EngineConfig } from "./config";
-import { tavilyExtract, tavilySearch, type TavilyResult } from "./ai";
+import type { TavilyResult } from "./ai";
+import { PROVIDER_ORDER, researchExtract, researchSearch, type ResearchProviderName } from "./providers";
 import { tierForPriority, type ResearchTier } from "./pure";
 import { isTrusted } from "./topics";
 import type { TopicRow } from "./store";
@@ -22,6 +23,8 @@ export type ResearchPack = {
   hasTrusted: boolean;
   /** Titles of the top-ranking existing results, so the writer can see what the article must add beyond them. */
   topTitles: string[];
+  /** The research provider that served this pack's primary search (tavily | searxng | ddg). */
+  provider: string;
 };
 
 /**
@@ -39,18 +42,33 @@ export async function buildResearchPack(cfg: EngineConfig, topic: TopicRow, tier
       ? [topic.keyword, `${topic.keyword} Nigeria`]
       : [topic.keyword];
   const byUrl = new Map<string, TavilyResult & { trusted: boolean }>();
-  for (const q of queries) {
-    const results = await tavilySearch(cfg, q, 7);
+  const providersUsed: ResearchProviderName[] = [];
+  const merge = (results: TavilyResult[], forceTrusted = false) => {
     for (const r of results) {
       if (!r.url || !/^https:\/\//.test(r.url)) continue;
       const prev = byUrl.get(r.url);
-      if (!prev || r.score > prev.score) byUrl.set(r.url, { ...r, trusted: isTrusted(r.url) });
+      if (!prev || r.score > prev.score) byUrl.set(r.url, { ...r, trusted: forceTrusted || isTrusted(r.url) });
     }
-  }
-  // One targeted pass over recognised public-health domains so health guides can meet the site's source rule.
-  const trustedResults = await tavilySearch(cfg, topic.keyword, 5, TRUSTED_HEALTH_DOMAINS).catch(() => []);
-  for (const r of trustedResults) {
-    if (r.url && /^https:\/\//.test(r.url)) byUrl.set(r.url, { ...r, trusted: true });
+  };
+  const collect = async (skip: ResearchProviderName[]) => {
+    for (const q of queries) {
+      const { results, provider } = await researchSearch(cfg, q, 7, undefined, { skip });
+      if (!providersUsed.includes(provider)) providersUsed.push(provider);
+      merge(results);
+    }
+    // One targeted pass over recognised public-health domains so health guides can meet the site's source rule.
+    const trusted = await researchSearch(cfg, topic.keyword, 5, TRUSTED_HEALTH_DOMAINS, { skip }).catch(() => null);
+    if (trusted) {
+      if (!providersUsed.includes(trusted.provider)) providersUsed.push(trusted.provider);
+      merge(trusted.results, true);
+    }
+  };
+  await collect([]);
+  // Adequacy check: too few sources, or no trusted source, means the first provider's
+  // results were poor — try the next provider(s) and merge before giving up.
+  const adequate = () => byUrl.size >= 2 && [...byUrl.values()].some((r) => r.trusted);
+  if (!adequate() && PROVIDER_ORDER.some((p) => !providersUsed.includes(p))) {
+    try { await collect(providersUsed); } catch { /* keep whatever the first pass gathered */ }
   }
 
   const ranked = [...byUrl.values()].sort((a, b) => Number(b.trusted) - Number(a.trusted) || b.score - a.score);
@@ -60,7 +78,7 @@ export async function buildResearchPack(cfg: EngineConfig, topic: TopicRow, tier
   if (tier !== "light") {
     const extractUrls = ranked.slice(0, tier === "deep" ? 6 : 4).map((r) => r.url);
     try {
-      for (const e of await tavilyExtract(cfg, extractUrls)) extracted.set(e.url, e.content);
+      for (const e of await researchExtract(cfg, extractUrls)) extracted.set(e.url, e.content);
     } catch { /* snippets still give the writer grounded material */ }
   }
 
@@ -92,7 +110,7 @@ export async function buildResearchPack(cfg: EngineConfig, topic: TopicRow, tier
   }
 
   const notes = noteParts.join("\n\n---\n\n").slice(0, 16_000);
-  return { sources, notes, hasTrusted: sources.some((s) => s.trusted), topTitles };
+  return { sources, notes, hasTrusted: sources.some((s) => s.trusted), topTitles, provider: providersUsed[0] || "none" };
 }
 
 /** The sources that go into the guide's front matter: trusted first, at most five, at least two when available. */

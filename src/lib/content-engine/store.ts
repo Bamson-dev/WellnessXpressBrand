@@ -1,6 +1,7 @@
 import "server-only";
 import fs from "fs";
 import path from "path";
+import { breakerAfterFailure, isProviderAccountError } from "./pure";
 
 /*
  * Content engine state: a dedicated SQLite file inside DATA_DIR (the persistent volume), separate
@@ -49,6 +50,7 @@ export function engineDb(): DB {
     CREATE TABLE IF NOT EXISTS prospects (id INTEGER PRIMARY KEY, site TEXT NOT NULL DEFAULT '', url TEXT NOT NULL UNIQUE, contact_url TEXT NOT NULL DEFAULT '', niche TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'new', notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS research_cache (key TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS engine_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
+    CREATE TABLE IF NOT EXISTS provider_health (provider TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, open_until TEXT NOT NULL DEFAULT '', last_success TEXT NOT NULL DEFAULT '', last_failure TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '');
     CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS api_log (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, ok INTEGER NOT NULL, ms INTEGER NOT NULL, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_topics_status ON topics(status, score DESC);
@@ -57,6 +59,7 @@ export function engineDb(): DB {
   const cols = db.prepare("PRAGMA table_info(articles)").all() as unknown as { name: string }[];
   if (!cols.some((c) => c.name === "distribution_json")) db.exec("ALTER TABLE articles ADD COLUMN distribution_json TEXT NOT NULL DEFAULT ''");
   if (!cols.some((c) => c.name === "tavily_calls")) db.exec("ALTER TABLE articles ADD COLUMN tavily_calls INTEGER NOT NULL DEFAULT 0");
+  if (!cols.some((c) => c.name === "research_provider")) db.exec("ALTER TABLE articles ADD COLUMN research_provider TEXT NOT NULL DEFAULT ''");
   cached = db;
   return db;
 }
@@ -111,7 +114,7 @@ export function allTopics(): TopicRow[] {
 export type ArticleRow = {
   id: number; topic_id: number; slug: string; title: string; status: string; score: number | null;
   score_json: string; words: number; image: string; url: string; error: string; rounds: number;
-  models_json: string; distribution_json: string; tavily_calls: number; created_at: string; updated_at: string; published_at: string;
+  models_json: string; distribution_json: string; tavily_calls: number; research_provider: string; created_at: string; updated_at: string; published_at: string;
 };
 
 export function createArticle(topicId: number, slug: string): ArticleRow {
@@ -258,4 +261,44 @@ export function lagosDaysLeftInMonth(): number {
 export function avgTavilyCallsPerPublished(): number {
   const row = engineDb().prepare("SELECT AVG(tavily_calls) a, COUNT(*) n FROM articles WHERE status = 'published' AND tavily_calls > 0").get() as unknown as { a: number | null; n: number };
   return row?.a ? Math.max(1, Math.round(row.a)) : 8;
+}
+
+export type ProviderHealthRow = { failures: number; openUntil: string; lastSuccess: string; lastFailure: string; lastError: string };
+
+export function getProviderHealth(provider: string): ProviderHealthRow {
+  const row = engineDb().prepare("SELECT failures, open_until, last_success, last_failure, last_error FROM provider_health WHERE provider = ?").get(provider) as unknown as
+    { failures: number; open_until: string; last_success: string; last_failure: string; last_error: string } | undefined;
+  return row
+    ? { failures: row.failures, openUntil: row.open_until, lastSuccess: row.last_success, lastFailure: row.last_failure, lastError: row.last_error }
+    : { failures: 0, openUntil: "", lastSuccess: "", lastFailure: "", lastError: "" };
+}
+
+export function recordProviderSuccess(provider: string) {
+  engineDb().prepare(`INSERT INTO provider_health (provider, failures, open_until, last_success, last_failure, last_error) VALUES (?, 0, '', ?, '', '')
+    ON CONFLICT(provider) DO UPDATE SET failures = 0, open_until = '', last_success = excluded.last_success`).run(provider, now());
+}
+
+export function recordProviderFailure(provider: string, error: string) {
+  const cur = getProviderHealth(provider);
+  const next = breakerAfterFailure(cur.failures, isProviderAccountError(error), Date.now());
+  engineDb().prepare(`INSERT INTO provider_health (provider, failures, open_until, last_success, last_failure, last_error) VALUES (?, ?, ?, '', ?, ?)
+    ON CONFLICT(provider) DO UPDATE SET failures = excluded.failures, open_until = excluded.open_until, last_failure = excluded.last_failure, last_error = excluded.last_error`)
+    .run(provider, next.failures, next.openUntil, now(), error.slice(0, 300));
+}
+
+/** Increment an integer counter kept in engine_meta (cache hits/misses, etc.). */
+export function incMetaCounter(key: string) {
+  engineDb().prepare(`INSERT INTO engine_meta (key, value) VALUES (?, '1')
+    ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(key);
+}
+
+export function apiCallsSince(provider: string, sinceIso: string): number {
+  return Number(engineDb().prepare("SELECT COUNT(*) n FROM api_log WHERE provider = ? AND created_at >= ?").get(provider, sinceIso)?.n || 0);
+}
+
+export const lagosMonthStartUtcIso = () => lagosMonthStartUtc();
+export const lagosMidnightUtcIso = () => lagosMidnightUtc();
+
+export function articlesByProvider(): { provider: string; n: number }[] {
+  return engineDb().prepare("SELECT research_provider AS provider, COUNT(*) n FROM articles WHERE research_provider != '' GROUP BY research_provider ORDER BY n DESC").all() as unknown as { provider: string; n: number }[];
 }

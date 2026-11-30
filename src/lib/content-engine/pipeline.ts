@@ -3,10 +3,11 @@ import { checkGuide, parseGuide } from "@/lib/guide-format";
 import { publishedGuides } from "@/lib/guides";
 import { apiConfigured, engineConfig, type EngineConfig } from "./config";
 import {
-  apiStats, articleBySlug, avgTavilyCallsPerPublished, bumpTopicAttempt, createArticle, getMeta, lagosDaysLeftInMonth, listDiscoveredTopics, listProspects, logRun, prospectCount, publishedToday,
+  apiCallsSince, apiStats, articleBySlug, articlesByProvider, avgTavilyCallsPerPublished, bumpTopicAttempt, createArticle, getMeta, getProviderHealth, lagosDaysLeftInMonth, lagosMidnightUtcIso, lagosMonthStartUtcIso, listDiscoveredTopics, listProspects, logRun, prospectCount, publishedToday,
   publishedTodayByCluster, recentArticles, recentRuns, rejectedTopics, setMeta, setTopicAttempts, setTopicStatus, staleWorkingArticles, startedToday, statusCounts,
   tavilyCallsThisMonth, tavilyCallsToday, tavilyCallTotal, topicCount, updateArticle, type TopicRow,
 } from "./store";
+import { PROVIDER_ORDER, providerConfigured } from "./providers";
 import { getProduct } from "@/lib/catalog";
 import { generateDistribution } from "./distribution";
 import { mineProspects } from "./prospects";
@@ -98,6 +99,8 @@ async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSum
 
   try {
     const pack = await buildResearchPack(cfg, topic, capTier(tierForPriority(topic.priority), maxTier));
+    updateArticle(article.id, { research_provider: pack.provider });
+    if (pack.provider !== "tavily") summary.notes.push(`${topic.slug}: researched via backup provider (${pack.provider})`);
     if (!pack.hasTrusted) return reject("research found no recognised public-health source (who.int, nhs.uk, cdc.gov, nih.gov, nafdac.gov.ng and similar), which this site's health guides require");
     const sources = citableSources(pack);
     if (sources.length < 2) return reject("research found fewer than two citable sources");
@@ -266,6 +269,31 @@ export function engineStatus() {
     publishedToday: publishedToday(),
     startedToday: startedToday(),
     counts: statusCounts(),
+    researchProviders: (() => {
+      const nowIso = new Date().toISOString();
+      const rows = PROVIDER_ORDER.map((name) => {
+        const h = getProviderHealth(name);
+        const configured = providerConfigured(cfg, name);
+        const open = !!h.openUntil && h.openUntil > nowIso;
+        return {
+          name, configured,
+          status: !configured ? "not configured" : open ? "OFFLINE" : h.failures > 0 ? "DEGRADED" : "HEALTHY",
+          failures: h.failures, openUntil: h.openUntil, lastSuccess: h.lastSuccess, lastFailure: h.lastFailure, lastError: h.lastError,
+          callsToday: apiCallsSince(name, lagosMidnightUtcIso()),
+          callsMonth: apiCallsSince(name, lagosMonthStartUtcIso()),
+        };
+      });
+      const active = rows.find((r) => r.configured && r.status !== "OFFLINE");
+      return {
+        activeProvider: active ? active.name : "none",
+        providers: rows,
+        articlesByProvider: articlesByProvider(),
+        fallbackArticles: articlesByProvider().filter((a) => a.provider !== "tavily").reduce((s, a) => s + a.n, 0),
+        cacheHits: Number(getMeta("cache_hits") || 0),
+        cacheMisses: Number(getMeta("cache_misses") || 0),
+        extractionCallsToday: apiCallsSince("extract-local", lagosMidnightUtcIso()),
+      };
+    })(),
     tavilyBudget: (() => {
       const monthCalls = tavilyCallsThisMonth();
       const todayCalls = tavilyCallsToday();
