@@ -1,6 +1,7 @@
 import "server-only";
 import { fetchJson, fetchWithRetry, extractJson } from "./http";
 import { logApi } from "./store";
+import { isProviderAccountError } from "./pure";
 import type { EngineConfig } from "./config";
 
 /*
@@ -93,18 +94,46 @@ export async function deepseekChatJson<T>(cfg: EngineConfig, messages: ChatMessa
 }
 
 /** Generate one article image. Returns the raw image bytes (JPEG). */
+function imageRequestBody(model: string, prompt: string): Record<string, unknown> {
+  // All currently supported OpenAI image models are GPT Image models: they return base64
+  // and reject response_format. (gpt-image-1 was shut down 2026-10-23; DALL-E in May 2026.)
+  return { model, prompt, size: "1536x1024", quality: "medium", output_format: "jpeg" };
+}
+
+/**
+ * Generate one image. Tries the configured model first (default gpt-image-2.6-sunburst,
+ * verified working on this account 2026-11-30), then the other verified GPT Image models.
+ * Billing/auth/quota errors abort immediately — every model would fail the same way.
+ */
 export async function openaiImage(cfg: EngineConfig, prompt: string): Promise<Buffer> {
   return timed("openai-image", async () => {
-    const res = await fetchWithRetry("https://api.openai.com/v1/images/generations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.openaiKey}` },
-      body: JSON.stringify({ model: cfg.imageModel, prompt, size: "1536x1024", quality: "medium", output_format: "jpeg" }),
-    }, { timeoutMs: 180_000, retries: 1 });
-    const text = await res.text();
-    if (!res.ok) throw new Error(`HTTP ${res.status} from api.openai.com: ${text.slice(0, 200)}`);
-    const json = JSON.parse(text) as { data?: { b64_json?: string }[] };
-    const b64 = json.data?.[0]?.b64_json;
-    if (!b64) throw new Error("OpenAI image response had no image data");
-    return Buffer.from(b64, "base64");
+    const models = [...new Set([cfg.imageModel, "gpt-image-2.6-flare", "gpt-image-2.5-sunburst"])];
+    let lastError = "";
+    for (const model of models) {
+      const res = await fetchWithRetry("https://api.openai.com/v1/images/generations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.openaiKey}` },
+        body: JSON.stringify(imageRequestBody(model, prompt)),
+      }, { timeoutMs: 180_000, retries: 1 });
+      const text = await res.text();
+      if (!res.ok) {
+        lastError = `HTTP ${res.status} from api.openai.com (model ${model}): ${text.slice(0, 200)}`;
+        if (isProviderAccountError(lastError) && !/does not exist|model_not_found|image_generation_user_error/i.test(lastError)) {
+          throw new Error(lastError);
+        }
+        continue;
+      }
+      const json = JSON.parse(text) as { data?: { b64_json?: string; url?: string }[] };
+      const item = json.data?.[0];
+      if (item?.b64_json) return Buffer.from(item.b64_json, "base64");
+      if (item?.url) {
+        const img = await fetchWithRetry(item.url, {}, { timeoutMs: 60_000, retries: 1 });
+        if (img.ok) return Buffer.from(await img.arrayBuffer());
+        lastError = `image download failed: HTTP ${img.status}`;
+        continue;
+      }
+      lastError = `OpenAI image response (model ${model}) had no image data`;
+    }
+    throw new Error(lastError || "image generation failed");
   });
 }

@@ -99,6 +99,8 @@ t("provider account errors are recognised (billing/auth are not topic failures)"
   assert.ok(isProviderAccountError("HTTP 401 from api.openai.com: invalid api key"));
   assert.ok(isProviderAccountError('HTTP 429 from api.openai.com: {"error":{"message":"You have no credits remaining. Add credits to continue using the API","type":"insufficient_quota"}}'));
   assert.ok(isProviderAccountError("HTTP 429 from api.openai.com: You exceeded your current quota, please check your plan and billing details"));
+  assert.ok(isProviderAccountError('HTTP 404 from api.openai.com (model gpt-image-1): {"error":{"message":"The model \'gpt-image-1\' does not exist.","type":"image_generation_user_error"}}'));
+  assert.ok(!isProviderAccountError("HTTP 400 from api.openai.com: size 1536x1024 is not supported for this model"));
   assert.ok(!isProviderAccountError("HTTP 429 from api.openai.com: Rate limit reached for gpt-4o, please retry in 20s"));
   assert.ok(!isProviderAccountError("HTTP 500 from api.tavily.com: internal error"));
   assert.ok(!isProviderAccountError("research found no recognised public-health source"));

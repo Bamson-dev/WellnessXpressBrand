@@ -103,6 +103,8 @@ export function isProviderAccountError(message: string): boolean {
   const m = (message || "").toLowerCase();
   if (/insufficient[_\s]?balance|insufficient[_\s]?quota|insufficient credits/.test(m)) return true;
   if (m.includes("no credits remaining") || m.includes("exceeded your current quota")) return true;
+  if (m.includes("model_not_found") || m.includes("image_generation_user_error")) return true;
+  if (m.includes("model") && (m.includes("does not exist") || m.includes("not found"))) return true;
   if (m.includes("payment required") || /\bhttp 402\b/.test(m)) return true;
   if (/\bhttp 401\b/.test(m) || m.includes("invalid api key") || m.includes("incorrect api key")) return true;
   if (/authentication (failed|error)/.test(m)) return true;
