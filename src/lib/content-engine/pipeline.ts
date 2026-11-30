@@ -3,9 +3,9 @@ import { checkGuide, parseGuide } from "@/lib/guide-format";
 import { publishedGuides } from "@/lib/guides";
 import { apiConfigured, engineConfig, type EngineConfig } from "./config";
 import {
-  apiStats, articleBySlug, bumpTopicAttempt, createArticle, listDiscoveredTopics, listProspects, logRun, prospectCount, publishedToday,
-  publishedTodayByCluster, recentArticles, recentRuns, rejectedTopics, setTopicAttempts, setTopicStatus, staleWorkingArticles, startedToday, statusCounts,
-  topicCount, updateArticle, type TopicRow,
+  apiStats, articleBySlug, avgTavilyCallsPerPublished, bumpTopicAttempt, createArticle, getMeta, lagosDaysLeftInMonth, listDiscoveredTopics, listProspects, logRun, prospectCount, publishedToday,
+  publishedTodayByCluster, recentArticles, recentRuns, rejectedTopics, setMeta, setTopicAttempts, setTopicStatus, staleWorkingArticles, startedToday, statusCounts,
+  tavilyCallsThisMonth, tavilyCallsToday, tavilyCallTotal, topicCount, updateArticle, type TopicRow,
 } from "./store";
 import { getProduct } from "@/lib/catalog";
 import { generateDistribution } from "./distribution";
@@ -16,7 +16,7 @@ import { rewriteDraft, writeDraft, type InternalLink } from "./draft";
 import { reviewDraft, type Review } from "./review";
 import { openaiImage } from "./ai";
 import { saveImageFile, setGuideFileStatus, verifyLive, writeGuideFile } from "./publish";
-import { assembleGuideFile, conversionSection, isProviderAccountError, pickTopicBalanced, PRODUCTS_BY_CLUSTER, shingleOverlap, slugify, type GuideDraft } from "./pure";
+import { assembleGuideFile, capTier, conversionSection, isProviderAccountError, pickTopicBalanced, PRODUCTS_BY_CLUSTER, researchPacing, shingleOverlap, slugify, tierForPriority, type GuideDraft, type ResearchTier } from "./pure";
 
 /*
  * The pipeline: one scheduler tick discovers topics when the queue runs low, then walks up to
@@ -63,8 +63,9 @@ function gateErrors(draft: GuideDraft, topic: TopicRow, packSources: { title: st
 }
 
 /** Returns true when a provider account problem (billing/auth) means the tick should stop. */
-async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSummary): Promise<boolean> {
+async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSummary, maxTier: ResearchTier = "deep"): Promise<boolean> {
   summary.started += 1;
+  const tavilyStart = tavilyCallTotal();
   setTopicStatus(topic.id, "in_progress");
   bumpTopicAttempt(topic.id);
   const existing = articleBySlug(topic.slug);
@@ -72,7 +73,7 @@ async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSum
   const article = existing || createArticle(topic.id, topic.slug);
   if (existing) updateArticle(article.id, { status: "working", error: "" });
   const fail = (error: string, retryTopic: boolean): boolean => {
-    updateArticle(article.id, { status: "failed", error: error.slice(0, 500) });
+    updateArticle(article.id, { status: "failed", error: error.slice(0, 500), tavily_calls: tavilyCallTotal() - tavilyStart });
     if (isProviderAccountError(error)) {
       // Not the topic's fault: restore its attempt count and park it back in the queue.
       setTopicAttempts(topic.id, topic.attempts);
@@ -96,7 +97,7 @@ async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSum
   };
 
   try {
-    const pack = await buildResearchPack(cfg, topic);
+    const pack = await buildResearchPack(cfg, topic, capTier(tierForPriority(topic.priority), maxTier));
     if (!pack.hasTrusted) return reject("research found no recognised public-health source (who.int, nhs.uk, cdc.gov, nih.gov, nafdac.gov.ng and similar), which this site's health guides require");
     const sources = citableSources(pack);
     if (sources.length < 2) return reject("research found fewer than two citable sources");
@@ -172,7 +173,7 @@ async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSum
       try { setGuideFileStatus(draft.slug, "draft"); } catch { /* file state is recorded either way */ }
       return fail(`live verification failed (page ${verify.page}, image ${verify.image}, sitemap ${verify.sitemap}): ${verify.error}`, true);
     }
-    updateArticle(article.id, { status: "published", url: `${cfg.siteUrl}/guides/${draft.slug}`, published_at: new Date().toISOString(), error: "" });
+    updateArticle(article.id, { status: "published", url: `${cfg.siteUrl}/guides/${draft.slug}`, published_at: new Date().toISOString(), error: "", tavily_calls: tavilyCallTotal() - tavilyStart });
     setTopicStatus(topic.id, "published");
     summary.published += 1;
     summary.notes.push(`${draft.slug}: published, score ${review.total}/100 — ${cfg.siteUrl}/guides/${draft.slug}`);
@@ -214,10 +215,17 @@ export async function runContentEngineTick(opts: { force?: boolean } = {}): Prom
     }
   }
 
-  if (topicCount("discovered") < cfg.discoveryMinQueue) {
+  // Research-budget governor: pace the month's Tavily budget across the days left so
+  // credits never run out early; depth is capped as consumption climbs (see pure.ts).
+  const pacing = researchPacing({ monthCalls: tavilyCallsThisMonth(), budget: cfg.tavilyMonthlyBudget, todayCalls: tavilyCallsToday(), daysLeftInMonth: lagosDaysLeftInMonth() });
+
+  const lastDiscovery = Date.parse(getMeta("last_discovery_at") || "") || 0;
+  const discoveryDue = Date.now() - lastDiscovery >= cfg.discoveryIntervalHours * 3_600_000;
+  if (topicCount("discovered") < cfg.discoveryMinQueue && discoveryDue && !pacing.paused) {
     try {
       const d = await discoverTopics(cfg, cfg.discoveryPerTick);
       summary.discovered = d.added;
+      setMeta("last_discovery_at", new Date().toISOString());
       if (d.added) summary.notes.push(`discovery added ${d.added} topic(s) (${d.seedsAdded} from the content calendar, ${d.minedAdded} from live search)`);
     } catch (e) {
       summary.notes.push(`discovery failed: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`);
@@ -235,9 +243,11 @@ export async function runContentEngineTick(opts: { force?: boolean } = {}): Prom
   for (let i = 0; i < cfg.perTick; i += 1) {
     if (publishedToday() >= cfg.dailyPublishTarget) { summary.notes.push(`daily publish target (${cfg.dailyPublishTarget}) reached`); break; }
     if (startedToday() >= cfg.dailyStartCap) { summary.notes.push(`daily start cap (${cfg.dailyStartCap}) reached`); break; }
+    const paceNow = researchPacing({ monthCalls: tavilyCallsThisMonth(), budget: cfg.tavilyMonthlyBudget, todayCalls: tavilyCallsToday(), daysLeftInMonth: lagosDaysLeftInMonth() });
+    if (paceNow.paused) { summary.notes.push(`research budget pacing: today's Tavily allowance (${paceNow.dailyAllowance} calls) is used — production resumes tomorrow or after the monthly reset, topics unharmed`); break; }
     const topic = pickTopicBalanced(listDiscoveredTopics(), CLUSTER_DAILY_TARGETS, publishedTodayByCluster());
     if (!topic) { summary.notes.push("topic queue is empty"); break; }
-    const providerBlocked = await processTopic(cfg, topic, summary);
+    const providerBlocked = await processTopic(cfg, topic, summary, paceNow.maxTier);
     if (providerBlocked) { summary.notes.push("production paused for this tick: a provider account problem (billing/auth) needs attention"); break; }
   }
 
@@ -256,12 +266,19 @@ export function engineStatus() {
     publishedToday: publishedToday(),
     startedToday: startedToday(),
     counts: statusCounts(),
+    tavilyBudget: (() => {
+      const monthCalls = tavilyCallsThisMonth();
+      const todayCalls = tavilyCallsToday();
+      const pace = researchPacing({ monthCalls, budget: cfg.tavilyMonthlyBudget, todayCalls, daysLeftInMonth: lagosDaysLeftInMonth() });
+      const avg = avgTavilyCallsPerPublished();
+      return { monthCalls, budget: cfg.tavilyMonthlyBudget, remaining: pace.remaining, todayCalls, dailyAllowance: pace.dailyAllowance, maxTier: pace.maxTier, avgCallsPerPublishedArticle: avg, estArticlesRemaining: Number.isFinite(pace.remaining) ? Math.floor(pace.remaining / avg) : null };
+    })(),
     clusterProgress: Object.entries(CLUSTER_DAILY_TARGETS).map(([cluster, target]) => ({ cluster, target, publishedToday: byCluster[cluster] || 0 })),
     prospects: { total: prospectCount(), recent: listProspects(10) },
     apiStats24h: apiStats(24),
     recentArticles: recentArticles(12).map((a) => ({
       slug: a.slug, title: a.title, status: a.status, score: a.score, url: a.url,
-      error: a.error, rounds: a.rounds, updated_at: a.updated_at, published_at: a.published_at,
+      error: a.error, rounds: a.rounds, tavily_calls: a.tavily_calls, updated_at: a.updated_at, published_at: a.published_at,
     })),
     recentRuns: recentRuns(6),
   };

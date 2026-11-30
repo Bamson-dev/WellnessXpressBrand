@@ -1,7 +1,9 @@
 import "server-only";
 import { TRUSTED_HEALTH_DOMAINS } from "@/lib/guide-format";
+import { publishedGuides } from "@/lib/guides";
 import type { EngineConfig } from "./config";
 import { tavilyExtract, tavilySearch, type TavilyResult } from "./ai";
+import { tierForPriority, type ResearchTier } from "./pure";
 import { isTrusted } from "./topics";
 import type { TopicRow } from "./store";
 
@@ -22,12 +24,20 @@ export type ResearchPack = {
   topTitles: string[];
 };
 
-export async function buildResearchPack(cfg: EngineConfig, topic: TopicRow): Promise<ResearchPack> {
-  const queries = [
-    topic.keyword,
-    `${topic.keyword} Nigeria`,
-    topic.title,
-  ];
+/**
+ * Research depth is allocated by topic priority (the owner's cost directive):
+ * deep (P1) = 3 searches + trusted pass + 6 extracts; standard (P2) = 2 searches +
+ * trusted pass + 4 extracts; light (P3) = 1 search + trusted pass, no extracts, plus
+ * validated sources reused from published guides in the same cluster (citation-only —
+ * they ground no new claims). Every tier still retrieves real sources and a trusted
+ * public-health pass; the site gate and the reviewer are unchanged.
+ */
+export async function buildResearchPack(cfg: EngineConfig, topic: TopicRow, tier: ResearchTier = tierForPriority(topic.priority)): Promise<ResearchPack> {
+  const queries = tier === "deep"
+    ? [topic.keyword, `${topic.keyword} Nigeria`, topic.title]
+    : tier === "standard"
+      ? [topic.keyword, `${topic.keyword} Nigeria`]
+      : [topic.keyword];
   const byUrl = new Map<string, TavilyResult & { trusted: boolean }>();
   for (const q of queries) {
     const results = await tavilySearch(cfg, q, 7);
@@ -46,22 +56,42 @@ export async function buildResearchPack(cfg: EngineConfig, topic: TopicRow): Pro
   const ranked = [...byUrl.values()].sort((a, b) => Number(b.trusted) - Number(a.trusted) || b.score - a.score);
   const topTitles = ranked.slice(0, 8).map((r) => r.title).filter(Boolean);
 
-  const extractUrls = ranked.slice(0, 6).map((r) => r.url);
   const extracted = new Map<string, string>();
-  try {
-    for (const e of await tavilyExtract(cfg, extractUrls)) extracted.set(e.url, e.content);
-  } catch { /* snippets still give the writer grounded material */ }
+  if (tier !== "light") {
+    const extractUrls = ranked.slice(0, tier === "deep" ? 6 : 4).map((r) => r.url);
+    try {
+      for (const e of await tavilyExtract(cfg, extractUrls)) extracted.set(e.url, e.content);
+    } catch { /* snippets still give the writer grounded material */ }
+  }
 
   const chosen = ranked.slice(0, 8);
   const sources: ResearchSource[] = chosen.map((r) => ({
     title: r.title || r.url, url: r.url, trusted: r.trusted, snippet: (r.content || "").slice(0, 400),
   }));
 
-  const notes = chosen.map((r, i) => {
+  const noteParts = chosen.map((r, i) => {
     const text = extracted.get(r.url) || r.content || "";
     return `SOURCE ${i + 1}${r.trusted ? " (recognised public-health source)" : ""}: ${r.title}\nURL: ${r.url}\n${text.slice(0, 2600)}`;
-  }).join("\n\n---\n\n").slice(0, 16_000);
+  });
 
+  if (tier === "light") {
+    // Reuse validated sources from published guides in this cluster: real, already-vetted
+    // citations that cost no new research credits.
+    const seen = new Set(sources.map((s) => s.url));
+    let added = 0;
+    for (const g of publishedGuides().filter((x) => x.cluster === topic.cluster)) {
+      for (const s of g.sources) {
+        if (added >= 4 || seen.has(s.url)) continue;
+        seen.add(s.url);
+        sources.push({ title: s.title, url: s.url, trusted: isTrusted(s.url), snippet: "" });
+        noteParts.push(`REUSED SOURCE (validated in a published WellnessXpressBrand guide in this cluster; citation only — do not base new claims on it): ${s.title}\nURL: ${s.url}`);
+        added += 1;
+      }
+      if (added >= 4) break;
+    }
+  }
+
+  const notes = noteParts.join("\n\n---\n\n").slice(0, 16_000);
   return { sources, notes, hasTrusted: sources.some((s) => s.trusted), topTitles };
 }
 

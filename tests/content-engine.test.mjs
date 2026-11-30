@@ -7,7 +7,7 @@
  * (src/lib/guide-format.ts checkGuide) while a risky-claim guide fails it.
  */
 import assert from "node:assert";
-import { slugify, titleSimilarity, shingleOverlap, clampScores, sumScores, scoreCandidate, assembleGuideFile, withGuideStatus, isProviderAccountError, pickTopicBalanced, conversionSection, PRODUCTS_BY_CLUSTER, STORE_WHATSAPP } from "../src/lib/content-engine/pure.ts";
+import { slugify, titleSimilarity, shingleOverlap, clampScores, sumScores, scoreCandidate, assembleGuideFile, withGuideStatus, isProviderAccountError, pickTopicBalanced, conversionSection, PRODUCTS_BY_CLUSTER, STORE_WHATSAPP, researchPacing, tierForPriority, capTier } from "../src/lib/content-engine/pure.ts";
 import { parseGuide, checkGuide } from "../src/lib/guide-format.ts";
 
 let passed = 0;
@@ -153,4 +153,31 @@ t("product map only references products in the verified live catalogue (2026-11-
 t("Tavily plan usage limits are provider account errors, not topic failures", () => {
   assert.equal(isProviderAccountError('HTTP 432 from api.tavily.com: {"detail":{"error":"This request exceeds your plan\'s set usage limit. Please upgrade your plan or contact support@tavily.com"}}'), true);
   assert.equal(isProviderAccountError("HTTP 429 too many requests, slow down"), false);
+});
+
+t("research pacing spreads the monthly budget and caps depth as it drains", () => {
+  // Fresh month, plenty left: deep research allowed, generous allowance
+  const fresh = researchPacing({ monthCalls: 0, budget: 1000, todayCalls: 0, daysLeftInMonth: 20 });
+  assert.equal(fresh.maxTier, "deep");
+  assert.equal(fresh.dailyAllowance, 50);
+  assert.equal(fresh.paused, false);
+  // Today's allowance spent: production pauses for the day instead of burning topics
+  const spent = researchPacing({ monthCalls: 100, budget: 1000, todayCalls: 50, daysLeftInMonth: 18 });
+  assert.equal(spent.paused, true);
+  // 75% used: depth capped at standard; 90%: light only
+  assert.equal(researchPacing({ monthCalls: 750, budget: 1000, todayCalls: 0, daysLeftInMonth: 5 }).maxTier, "standard");
+  assert.equal(researchPacing({ monthCalls: 900, budget: 1000, todayCalls: 0, daysLeftInMonth: 5 }).maxTier, "light");
+  // Budget disabled (0): never pauses, always deep
+  const off = researchPacing({ monthCalls: 99999, budget: 0, todayCalls: 99999, daysLeftInMonth: 5 });
+  assert.equal(off.paused, false);
+  assert.equal(off.maxTier, "deep");
+});
+
+t("research tiers follow priority and only ever get capped downward", () => {
+  assert.equal(tierForPriority(1), "deep");
+  assert.equal(tierForPriority(2), "standard");
+  assert.equal(tierForPriority(3), "light");
+  assert.equal(capTier("deep", "standard"), "standard");
+  assert.equal(capTier("light", "deep"), "light");
+  assert.equal(capTier("standard", "light"), "light");
 });
