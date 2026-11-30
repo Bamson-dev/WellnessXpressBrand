@@ -122,10 +122,19 @@ export async function researchSearch(
 
   let lastErr: Error | null = null;
   let quotaErr: Error | null = null;
+  let softMisses = 0;
   for (const p of chain) {
     try {
       const results = await searchVia(cfg, p, query, maxResults, includeDomains);
-      if (!results.length) throw new Error(`${p} returned no results for "${query.slice(0, 60)}"`);
+      if (!results.length) {
+        // An empty result set is a legitimate provider response (the query matched
+        // nothing), not an outage: try the next provider WITHOUT tripping this one's
+        // circuit breaker. Live evidence 2026-11-30: odd mined queries returning
+        // empty three times parked a healthy SearXNG for 30 minutes.
+        softMisses += 1;
+        lastErr = new Error(`${p} returned no results for "${query.slice(0, 60)}"`);
+        continue;
+      }
       recordProviderSuccess(p);
       const out: SearchOutcome = { results, provider: p };
       setResearchCache(key, out);
@@ -136,9 +145,12 @@ export async function researchSearch(
       recordProviderFailure(p, lastErr.message);
     }
   }
+  if (!chain.length) throw new Error("all research providers are unavailable");
   // Prefer surfacing a quota/billing error: the pipeline parks topics (no attempts
   // burned) for those, which is the right behaviour when every provider is down.
-  throw quotaErr ?? lastErr ?? new Error("all research providers are unavailable");
+  if (quotaErr) throw quotaErr;
+  if (softMisses === chain.length) throw new Error(`no research results from any provider for "${query.slice(0, 60)}"`);
+  throw lastErr ?? new Error("all research providers are unavailable");
 }
 
 async function localExtract(urls: string[]): Promise<{ url: string; content: string }[]> {

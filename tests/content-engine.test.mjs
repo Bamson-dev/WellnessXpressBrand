@@ -243,3 +243,8 @@ t("trusted pass fans out one site query per domain for filter-less providers", (
     "bloating after eating site:cdc.gov",
   ]);
 });
+
+t("empty-chain research failure is a provider problem (topics park, attempts unburned)", () => {
+  assert.equal(isProviderAccountError("all research providers are unavailable"), true);
+  assert.equal(isProviderAccountError("no research results from any provider for \"obscure query\""), false);
+});
