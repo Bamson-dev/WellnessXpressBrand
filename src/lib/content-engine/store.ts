@@ -47,6 +47,8 @@ export function engineDb(): DB {
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL, published_at TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS prospects (id INTEGER PRIMARY KEY, site TEXT NOT NULL DEFAULT '', url TEXT NOT NULL UNIQUE, contact_url TEXT NOT NULL DEFAULT '', niche TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'new', notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS research_cache (key TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS engine_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
     CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS api_log (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, ok INTEGER NOT NULL, ms INTEGER NOT NULL, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_topics_status ON topics(status, score DESC);
@@ -54,6 +56,7 @@ export function engineDb(): DB {
   `);
   const cols = db.prepare("PRAGMA table_info(articles)").all() as unknown as { name: string }[];
   if (!cols.some((c) => c.name === "distribution_json")) db.exec("ALTER TABLE articles ADD COLUMN distribution_json TEXT NOT NULL DEFAULT ''");
+  if (!cols.some((c) => c.name === "tavily_calls")) db.exec("ALTER TABLE articles ADD COLUMN tavily_calls INTEGER NOT NULL DEFAULT 0");
   cached = db;
   return db;
 }
@@ -108,7 +111,7 @@ export function allTopics(): TopicRow[] {
 export type ArticleRow = {
   id: number; topic_id: number; slug: string; title: string; status: string; score: number | null;
   score_json: string; words: number; image: string; url: string; error: string; rounds: number;
-  models_json: string; distribution_json: string; created_at: string; updated_at: string; published_at: string;
+  models_json: string; distribution_json: string; tavily_calls: number; created_at: string; updated_at: string; published_at: string;
 };
 
 export function createArticle(topicId: number, slug: string): ArticleRow {
@@ -207,4 +210,52 @@ export function statusCounts(): { topics: Record<string, number>; articles: Reco
   const articles: Record<string, number> = {};
   for (const r of db.prepare("SELECT status, COUNT(*) n FROM articles GROUP BY status").all()) articles[String(r.status)] = Number(r.n);
   return { topics, articles };
+}
+
+export function getMeta(key: string): string {
+  const row = engineDb().prepare("SELECT value FROM engine_meta WHERE key = ?").get(key) as unknown as { value: string } | undefined;
+  return row?.value || "";
+}
+
+export function setMeta(key: string, value: string) {
+  engineDb().prepare("INSERT INTO engine_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+}
+
+export function getResearchCache<T>(key: string, ttlDays: number): T | null {
+  const row = engineDb().prepare("SELECT payload, created_at FROM research_cache WHERE key = ?").get(key) as unknown as { payload: string; created_at: string } | undefined;
+  if (!row) return null;
+  if (Date.now() - new Date(row.created_at).getTime() > ttlDays * 86_400_000) return null;
+  try { return JSON.parse(row.payload) as T; } catch { return null; }
+}
+
+export function setResearchCache(key: string, payload: unknown) {
+  engineDb().prepare("INSERT INTO research_cache (key, payload, created_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET payload = excluded.payload, created_at = excluded.created_at").run(key, JSON.stringify(payload), now());
+}
+
+/** Total Tavily calls ever logged (per-article deltas are measured against this). */
+export function tavilyCallTotal(): number {
+  return Number(engineDb().prepare("SELECT COUNT(*) n FROM api_log WHERE provider = 'tavily'").get()?.n || 0);
+}
+
+const lagosMonthStartUtc = () => new Date(`${lagosDay().slice(0, 7)}-01T00:00:00+01:00`).toISOString();
+
+export function tavilyCallsThisMonth(): number {
+  return Number(engineDb().prepare("SELECT COUNT(*) n FROM api_log WHERE provider = 'tavily' AND created_at >= ?").get(lagosMonthStartUtc())?.n || 0);
+}
+
+export function tavilyCallsToday(): number {
+  return Number(engineDb().prepare("SELECT COUNT(*) n FROM api_log WHERE provider = 'tavily' AND created_at >= ?").get(lagosMidnightUtc())?.n || 0);
+}
+
+/** Days left in the Lagos calendar month, including today. */
+export function lagosDaysLeftInMonth(): number {
+  const [y, m, d] = lagosDay().split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return Math.max(1, last - d + 1);
+}
+
+/** Average Tavily calls per published article (falls back to 8 before any data exists). */
+export function avgTavilyCallsPerPublished(): number {
+  const row = engineDb().prepare("SELECT AVG(tavily_calls) a, COUNT(*) n FROM articles WHERE status = 'published' AND tavily_calls > 0").get() as unknown as { a: number | null; n: number };
+  return row?.a ? Math.max(1, Math.round(row.a)) : 8;
 }

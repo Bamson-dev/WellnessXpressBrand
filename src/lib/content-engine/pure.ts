@@ -208,3 +208,34 @@ export function conversionSection(input: { title: string; products: { slug: stri
   lines.push("Products are not a replacement for the habits in this guide. Read the label before you order, and ask the team any questions first.");
   return lines.join("\n");
 }
+
+export type ResearchTier = "deep" | "standard" | "light";
+export const TIER_ORDER: ResearchTier[] = ["light", "standard", "deep"];
+
+/** The tier a topic earns from its calendar priority: P1 deep, P2 standard, P3 light. */
+export const tierForPriority = (priority: number): ResearchTier => (priority <= 1 ? "deep" : priority === 2 ? "standard" : "light");
+
+/** Cap a requested tier at the governor's maximum (never raises it). */
+export const capTier = (want: ResearchTier, max: ResearchTier): ResearchTier =>
+  TIER_ORDER[Math.min(TIER_ORDER.indexOf(want), TIER_ORDER.indexOf(max))];
+
+export type Pacing = { dailyAllowance: number; paused: boolean; maxTier: ResearchTier; remaining: number };
+
+/**
+ * Monthly research-budget pacing. The remaining budget is spread evenly over the days
+ * left in the month (including today) so credits cannot run out early: when today's
+ * calls reach the daily allowance, production pauses for the day instead of burning
+ * topics. As the month's consumption climbs past 70% / 85% of budget, research depth
+ * is capped (standard, then light) so every article still gets real research — just
+ * leaner. A budget of 0 disables the governor.
+ */
+export function researchPacing(input: { monthCalls: number; budget: number; todayCalls: number; daysLeftInMonth: number }): Pacing {
+  const { monthCalls, budget, todayCalls } = input;
+  const daysLeft = Math.max(1, input.daysLeftInMonth);
+  if (!budget || budget <= 0) return { dailyAllowance: Number.POSITIVE_INFINITY, paused: false, maxTier: "deep", remaining: Number.POSITIVE_INFINITY };
+  const remaining = Math.max(0, budget - monthCalls);
+  const dailyAllowance = Math.max(8, Math.ceil(remaining / daysLeft));
+  const used = budget > 0 ? monthCalls / budget : 0;
+  const maxTier: ResearchTier = used >= 0.85 ? "light" : used >= 0.7 ? "standard" : "deep";
+  return { dailyAllowance, paused: todayCalls >= dailyAllowance, maxTier, remaining };
+}

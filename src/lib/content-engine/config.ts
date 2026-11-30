@@ -35,6 +35,12 @@ export type EngineConfig = {
   discoveryPerTick: number;
   /** Maximum DeepSeek rewrite rounds driven by editorial feedback before an article is rejected. */
   maxRewriteRounds: number;
+  /** Monthly Tavily budget in calls (≈ credits) the pacing governor spreads across the month. 0 disables it. */
+  tavilyMonthlyBudget: number;
+  /** Days a cached Tavily search/extract stays reusable. */
+  researchCacheTtlDays: number;
+  /** Minimum hours between live topic-discovery mining runs (results are also cached). */
+  discoveryIntervalHours: number;
 };
 
 export function engineConfig(): EngineConfig {
@@ -54,6 +60,9 @@ export function engineConfig(): EngineConfig {
     perTick: int(process.env.CONTENT_ENGINE_PER_TICK, 2),
     discoveryMinQueue: int(process.env.CONTENT_ENGINE_DISCOVERY_MIN_QUEUE, 24),
     discoveryPerTick: int(process.env.CONTENT_ENGINE_DISCOVERY_PER_TICK, 10),
+    tavilyMonthlyBudget: int(process.env.CONTENT_ENGINE_TAVILY_MONTHLY_BUDGET, 1000),
+    researchCacheTtlDays: int(process.env.CONTENT_ENGINE_RESEARCH_CACHE_TTL_DAYS, 14),
+    discoveryIntervalHours: int(process.env.CONTENT_ENGINE_DISCOVERY_INTERVAL_HOURS, 6),
     maxRewriteRounds: 2,
   };
 }

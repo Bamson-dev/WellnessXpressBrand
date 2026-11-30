@@ -1,6 +1,7 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { fetchJson, fetchWithRetry, extractJson } from "./http";
-import { logApi } from "./store";
+import { getResearchCache, logApi, setResearchCache } from "./store";
 import { isProviderAccountError } from "./pure";
 import type { EngineConfig } from "./config";
 
@@ -24,8 +25,16 @@ async function timed<T>(provider: string, fn: () => Promise<T>): Promise<T> {
 
 export type TavilyResult = { title: string; url: string; content: string; score: number };
 
+const cacheKey = (kind: string, parts: string[]) => createHash("sha1").update(`${kind}|${parts.join("|")}`).digest("hex");
+
 export async function tavilySearch(cfg: EngineConfig, query: string, maxResults = 7, includeDomains?: string[]): Promise<TavilyResult[]> {
-  return timed("tavily", async () => {
+  // Research results are cached (default 14 days): related topics and repeat discovery
+  // runs reuse validated results instead of buying the same search again. Cache hits
+  // never reach the provider, so they are not logged as API calls.
+  const key = cacheKey("search", [query.trim().toLowerCase(), String(maxResults), (includeDomains || []).join(",")]);
+  const hit = getResearchCache<TavilyResult[]>(key, cfg.researchCacheTtlDays);
+  if (hit) return hit;
+  const out = await timed("tavily", async () => {
     const json = await fetchJson<{ results?: TavilyResult[] }>("https://api.tavily.com/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -37,11 +46,16 @@ export async function tavilySearch(cfg: EngineConfig, query: string, maxResults 
     }, { timeoutMs: 45_000 });
     return (json.results || []).map((r) => ({ title: r.title || "", url: r.url || "", content: r.content || "", score: r.score || 0 }));
   });
+  if (out.length) setResearchCache(key, out);
+  return out;
 }
 
 export async function tavilyExtract(cfg: EngineConfig, urls: string[]): Promise<{ url: string; content: string }[]> {
   if (!urls.length) return [];
-  return timed("tavily", async () => {
+  const key = cacheKey("extract", [...urls].sort());
+  const hit = getResearchCache<{ url: string; content: string }[]>(key, cfg.researchCacheTtlDays);
+  if (hit) return hit;
+  const out = await timed("tavily", async () => {
     const json = await fetchJson<{ results?: { url: string; raw_content?: string }[] }>("https://api.tavily.com/extract", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -49,6 +63,8 @@ export async function tavilyExtract(cfg: EngineConfig, urls: string[]): Promise<
     }, { timeoutMs: 60_000 });
     return (json.results || []).map((r) => ({ url: r.url, content: (r.raw_content || "").slice(0, 6000) }));
   });
+  if (out.length) setResearchCache(key, out);
+  return out;
 }
 
 type ChatMessage = { role: "system" | "user"; content: string };

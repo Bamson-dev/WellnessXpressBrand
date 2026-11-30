@@ -49,6 +49,9 @@ export default async function ContentEnginePage() {
         {s.apiStats24h.length ? (
           <ul className="mt-2 space-y-1 text-sm">{s.apiStats24h.map((a) => <li key={a.provider} className="flex justify-between"><span>{a.provider}</span><span>{a.calls} calls · {a.failures} failures</span></li>)}</ul>
         ) : <p className="mt-2 text-sm text-neutral-500">No API calls recorded yet.</p>}
+        <p className="mt-3 border-t border-neutral-100 pt-3 text-sm text-neutral-700">
+          <strong>Tavily research budget:</strong> {s.tavilyBudget.monthCalls} of {s.tavilyBudget.budget} monthly calls used · {s.tavilyBudget.remaining} remaining · today {s.tavilyBudget.todayCalls}/{s.tavilyBudget.dailyAllowance} allowance · depth cap {s.tavilyBudget.maxTier} · ≈{s.tavilyBudget.avgCallsPerPublishedArticle} calls per published article · ≈{s.tavilyBudget.estArticlesRemaining} articles of research left this month
+        </p>
       </section>
 
       <section className="grid gap-3 sm:grid-cols-2">
