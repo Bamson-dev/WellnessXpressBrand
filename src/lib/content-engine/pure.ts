@@ -239,3 +239,75 @@ export function researchPacing(input: { monthCalls: number; budget: number; toda
   const maxTier: ResearchTier = used >= 0.85 ? "light" : used >= 0.7 ? "standard" : "deep";
   return { dailyAllowance, paused: todayCalls >= dailyAllowance, maxTier, remaining };
 }
+
+export type ProviderHealthLike = { failures: number; openUntil: string };
+
+/** Providers whose circuit breaker is closed at `nowIso`, in the given priority order. */
+export function providerChain(order: string[], health: Record<string, ProviderHealthLike>, nowIso: string): string[] {
+  return order.filter((p) => {
+    const h = health[p];
+    return !h || !h.openUntil || h.openUntil <= nowIso;
+  });
+}
+
+/**
+ * Circuit-breaker maths after a provider failure. Quota/billing failures (the provider
+ * is telling us to stop until the plan resets) open the breaker for 12 hours; ordinary
+ * failures open it for 30 minutes once they reach 3 in a row. Success resets the count.
+ */
+export function breakerAfterFailure(failures: number, quota: boolean, nowMs: number): { failures: number; openUntil: string } {
+  const f = failures + 1;
+  if (quota) return { failures: f, openUntil: new Date(nowMs + 12 * 3_600_000).toISOString() };
+  if (f >= 3) return { failures: f, openUntil: new Date(nowMs + 30 * 60_000).toISOString() };
+  return { failures: f, openUntil: "" };
+}
+
+const decodeEntities = (s: string) => s
+  .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+  .replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, " ");
+
+/** Parse DuckDuckGo's free HTML results page into normalized results (no API key exists for DDG). */
+export function parseDdgHtml(html: string): { title: string; url: string; snippet: string }[] {
+  const titles: { title: string; url: string }[] = [];
+  const linkRe = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+  let m: RegExpExecArray | null;
+  while ((m = linkRe.exec(html)) !== null) {
+    let url = m[1];
+    const uddg = /[?&]uddg=([^&]+)/.exec(url);
+    if (uddg) { try { url = decodeURIComponent(uddg[1]); } catch { /* keep raw */ } }
+    const title = decodeEntities(m[2].replace(/<[^>]+>/g, "")).trim();
+    if (title && /^https:\/\//.test(url)) titles.push({ title, url });
+  }
+  const snippets: string[] = [];
+  const snipRe = /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
+  while ((m = snipRe.exec(html)) !== null) snippets.push(decodeEntities(m[1].replace(/<[^>]+>/g, "")).trim());
+  return titles.map((t, i) => ({ ...t, snippet: snippets[i] || "" }));
+}
+
+/** Normalize a SearXNG JSON response into the shared result shape (rank-based score when absent). */
+export function normalizeSearxng(json: { results?: { title?: string; url?: string; content?: string; score?: number }[] }, maxResults: number): { title: string; url: string; content: string; score: number }[] {
+  const rows = (json.results || []).filter((r) => r.url && /^https:\/\//.test(r.url));
+  return rows.slice(0, maxResults).map((r, i) => ({
+    title: r.title || r.url || "",
+    url: r.url || "",
+    content: r.content || "",
+    score: typeof r.score === "number" ? r.score : Math.max(0.1, 1 - i / Math.max(1, rows.length)),
+  }));
+}
+
+/** Readable page text without any paid service: strip a fetched page down to its text. */
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<nav[\s\S]*?<\/nav>/gi, " ")
+    .replace(/<footer[\s\S]*?<\/footer>/gi, " ")
+    .replace(/<header[\s\S]*?<\/header>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<\/(p|div|li|h[1-6]|article|section)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n\s*\n+/g, "\n")
+    .trim();
+}

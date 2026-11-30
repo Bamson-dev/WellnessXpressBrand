@@ -7,7 +7,7 @@
  * (src/lib/guide-format.ts checkGuide) while a risky-claim guide fails it.
  */
 import assert from "node:assert";
-import { slugify, titleSimilarity, shingleOverlap, clampScores, sumScores, scoreCandidate, assembleGuideFile, withGuideStatus, isProviderAccountError, pickTopicBalanced, conversionSection, PRODUCTS_BY_CLUSTER, STORE_WHATSAPP, researchPacing, tierForPriority, capTier } from "../src/lib/content-engine/pure.ts";
+import { slugify, titleSimilarity, shingleOverlap, clampScores, sumScores, scoreCandidate, assembleGuideFile, withGuideStatus, isProviderAccountError, pickTopicBalanced, conversionSection, PRODUCTS_BY_CLUSTER, STORE_WHATSAPP, researchPacing, tierForPriority, capTier, providerChain, breakerAfterFailure, parseDdgHtml, normalizeSearxng, htmlToText } from "../src/lib/content-engine/pure.ts";
 import { parseGuide, checkGuide } from "../src/lib/guide-format.ts";
 
 let passed = 0;
@@ -180,4 +180,57 @@ t("research tiers follow priority and only ever get capped downward", () => {
   assert.equal(capTier("deep", "standard"), "standard");
   assert.equal(capTier("light", "deep"), "light");
   assert.equal(capTier("standard", "light"), "light");
+});
+
+t("provider chain skips open circuit breakers and preserves priority order", () => {
+  const now = "2026-11-30T10:00:00.000Z";
+  const health = {
+    tavily: { failures: 5, openUntil: "2026-11-30T22:00:00.000Z" },
+    searxng: { failures: 1, openUntil: "" },
+    ddg: { failures: 0, openUntil: "" },
+  };
+  assert.deepEqual(providerChain(["tavily", "searxng", "ddg"], health, now), ["searxng", "ddg"]);
+  // Breaker whose cooldown has expired is eligible again (automatic recovery)
+  assert.deepEqual(providerChain(["tavily", "searxng"], { tavily: { failures: 3, openUntil: "2026-11-30T09:00:00.000Z" } }, now), ["tavily", "searxng"]);
+  assert.deepEqual(providerChain(["tavily"], {}, now), ["tavily"]);
+});
+
+t("circuit breaker: quota failures park for 12h, ordinary failures need 3 strikes for 30m", () => {
+  const t0 = Date.parse("2026-11-30T10:00:00.000Z");
+  const quota = breakerAfterFailure(0, true, t0);
+  assert.equal(quota.openUntil, "2026-11-30T22:00:00.000Z");
+  assert.equal(breakerAfterFailure(0, false, t0).openUntil, "");
+  assert.equal(breakerAfterFailure(1, false, t0).openUntil, "");
+  assert.equal(breakerAfterFailure(2, false, t0).openUntil, "2026-11-30T10:30:00.000Z");
+});
+
+t("DuckDuckGo HTML parsing decodes redirect URLs and pairs snippets", () => {
+  const html = `<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.nhs.uk%2Fconditions%2Fobesity%2F&amp;rut=abc">Obesity - NHS</a>
+  <a class="result__snippet" href="#">About obesity &amp; treatment</a></div>
+  <div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.who.int%2Fnews">WHO news</a></div>`;
+  const rows = parseDdgHtml(html);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].url, "https://www.nhs.uk/conditions/obesity/");
+  assert.equal(rows[0].title, "Obesity - NHS");
+  assert.equal(rows[0].snippet, "About obesity & treatment");
+  assert.equal(rows[1].url, "https://www.who.int/news");
+});
+
+t("SearXNG responses normalize into the shared result shape", () => {
+  const rows = normalizeSearxng({ results: [
+    { title: "A", url: "https://a.example/x", content: "snip", score: 0.9 },
+    { title: "B", url: "http://insecure.example/y", content: "" },
+    { title: "C", url: "https://c.example/z", content: "s2" },
+  ] }, 7);
+  assert.equal(rows.length, 2); // http:// result dropped
+  assert.equal(rows[0].score, 0.9);
+  assert.ok(rows[1].score > 0); // rank-based fallback score assigned
+});
+
+t("local HTML extraction strips chrome and keeps readable text", () => {
+  const html = `<html><head><style>.x{}</style><script>var a=1</script></head><body><nav>menu</nav><article><p>Real content about weight loss.</p><p>Second paragraph &amp; more.</p></article><footer>bye</footer></body></html>`;
+  const text = htmlToText(html);
+  assert.ok(text.includes("Real content about weight loss."));
+  assert.ok(text.includes("Second paragraph & more."));
+  assert.ok(!text.includes("menu") && !text.includes("var a=1") && !text.includes("bye"));
 });

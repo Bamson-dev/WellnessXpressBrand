@@ -37,6 +37,10 @@ export type EngineConfig = {
   maxRewriteRounds: number;
   /** Monthly Tavily budget in calls (≈ credits) the pacing governor spreads across the month. 0 disables it. */
   tavilyMonthlyBudget: number;
+  /** Internal URL of the self-hosted SearXNG instance ("" disables the SearXNG provider). */
+  searxngUrl: string;
+  /** Operations kill-switch: exclude Tavily from the research chain (failover testing / outages). */
+  tavilyDisabled: boolean;
   /** Days a cached Tavily search/extract stays reusable. */
   researchCacheTtlDays: number;
   /** Minimum hours between live topic-discovery mining runs (results are also cached). */
@@ -61,6 +65,8 @@ export function engineConfig(): EngineConfig {
     discoveryMinQueue: int(process.env.CONTENT_ENGINE_DISCOVERY_MIN_QUEUE, 24),
     discoveryPerTick: int(process.env.CONTENT_ENGINE_DISCOVERY_PER_TICK, 10),
     tavilyMonthlyBudget: int(process.env.CONTENT_ENGINE_TAVILY_MONTHLY_BUDGET, 1000),
+    searxngUrl: (process.env.SEARXNG_URL || "").replace(/\/+$/, ""),
+    tavilyDisabled: process.env.CONTENT_ENGINE_TAVILY_DISABLED === "true" || process.env.CONTENT_ENGINE_TAVILY_DISABLED === "1",
     researchCacheTtlDays: int(process.env.CONTENT_ENGINE_RESEARCH_CACHE_TTL_DAYS, 14),
     discoveryIntervalHours: int(process.env.CONTENT_ENGINE_DISCOVERY_INTERVAL_HOURS, 6),
     maxRewriteRounds: 2,

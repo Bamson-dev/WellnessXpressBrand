@@ -54,6 +54,26 @@ export default async function ContentEnginePage() {
         </p>
       </section>
 
+      <section className="rounded-xl border border-neutral-200 bg-white p-4">
+        <h2 className="text-lg">Research providers</h2>
+        <p className="mt-1 text-sm text-neutral-600">
+          Active provider: <strong>{s.researchProviders.activeProvider}</strong>
+          {s.researchProviders.activeProvider !== "tavily" && s.researchProviders.activeProvider !== "none" ? " — the engine is currently researching via a free backup provider." : ""}
+          {" "}Cache: {s.researchProviders.cacheHits} hits · {s.researchProviders.cacheMisses} misses · {s.researchProviders.extractionCallsToday} local extractions today · {s.researchProviders.fallbackArticles} article(s) researched by backup providers so far
+        </p>
+        <ul className="mt-2 space-y-2 text-sm">
+          {s.researchProviders.providers.map((p) => (
+            <li key={p.name} className="flex flex-wrap items-baseline justify-between gap-2 border-t border-neutral-100 pt-2">
+              <span><strong>{p.name}</strong> — {p.status}{p.name === "searxng" ? " (self-hosted, free)" : p.name === "ddg" ? " (free, no key)" : ""}</span>
+              <span className="text-neutral-600">{p.callsToday} calls today · {p.callsMonth} this month{p.lastError ? ` · last error: ${p.lastError.slice(0, 90)}` : ""}</span>
+            </li>
+          ))}
+        </ul>
+        {s.researchProviders.articlesByProvider.length ? (
+          <p className="mt-2 text-sm text-neutral-600">Articles by research provider: {s.researchProviders.articlesByProvider.map((a) => `${a.provider} ${a.n}`).join(" · ")}</p>
+        ) : null}
+      </section>
+
       <section className="grid gap-3 sm:grid-cols-2">
         <div className="rounded-xl border border-neutral-200 bg-white p-4">
           <h2 className="text-lg">Today by cluster</h2>
