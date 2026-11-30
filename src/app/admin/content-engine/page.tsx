@@ -51,6 +51,19 @@ export default async function ContentEnginePage() {
         ) : <p className="mt-2 text-sm text-neutral-500">No API calls recorded yet.</p>}
       </section>
 
+      <section className="grid gap-3 sm:grid-cols-2">
+        <div className="rounded-xl border border-neutral-200 bg-white p-4">
+          <h2 className="text-lg">Today by cluster</h2>
+          <ul className="mt-2 space-y-1 text-sm">{s.clusterProgress.map((c) => <li key={c.cluster} className="flex justify-between"><span>{c.cluster}</span><strong>{c.publishedToday} / {c.target}</strong></li>)}</ul>
+          <p className="mt-2 text-xs text-neutral-500">The daily distribution the owner set: production prefers clusters furthest below their share.</p>
+        </div>
+        <div className="rounded-xl border border-neutral-200 bg-white p-4">
+          <h2 className="text-lg">Backlink prospects ({s.prospects.total})</h2>
+          {s.prospects.recent.length ? <ul className="mt-2 space-y-1 text-sm">{s.prospects.recent.map((p) => <li key={p.id} className="flex justify-between gap-2"><span className="truncate">{p.site} <span className="text-neutral-500">· {p.niche}</span></span><span className="text-neutral-500">{p.status}</span></li>)}</ul> : <p className="mt-2 text-sm text-neutral-500">None researched yet.</p>}
+          <p className="mt-2 text-xs text-neutral-500">Research only — outreach is prepared, never auto-sent.</p>
+        </div>
+      </section>
+
       <section className="rounded-xl border border-neutral-200 bg-white p-4">
         <h2 className="text-lg">Recent articles</h2>
         {s.recentArticles.length ? (

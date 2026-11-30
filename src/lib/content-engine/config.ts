@@ -49,11 +49,11 @@ export function engineConfig(): EngineConfig {
     editorialModel: process.env.OPENAI_EDITORIAL_MODEL || "gpt-4o",
     imageModel: process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-sunburst",
     qualityThreshold: 85,
-    dailyPublishTarget: int(process.env.CONTENT_ENGINE_DAILY_TARGET, 7),
-    dailyStartCap: int(process.env.CONTENT_ENGINE_DAILY_START_CAP, 12),
-    perTick: int(process.env.CONTENT_ENGINE_PER_TICK, 1),
-    discoveryMinQueue: int(process.env.CONTENT_ENGINE_DISCOVERY_MIN_QUEUE, 8),
-    discoveryPerTick: int(process.env.CONTENT_ENGINE_DISCOVERY_PER_TICK, 6),
+    dailyPublishTarget: int(process.env.CONTENT_ENGINE_DAILY_TARGET, 20),
+    dailyStartCap: int(process.env.CONTENT_ENGINE_DAILY_START_CAP, 40),
+    perTick: int(process.env.CONTENT_ENGINE_PER_TICK, 2),
+    discoveryMinQueue: int(process.env.CONTENT_ENGINE_DISCOVERY_MIN_QUEUE, 24),
+    discoveryPerTick: int(process.env.CONTENT_ENGINE_DISCOVERY_PER_TICK, 10),
     maxRewriteRounds: 2,
   };
 }

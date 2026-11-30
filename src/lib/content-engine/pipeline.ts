@@ -3,17 +3,20 @@ import { checkGuide, parseGuide } from "@/lib/guide-format";
 import { publishedGuides } from "@/lib/guides";
 import { apiConfigured, engineConfig, type EngineConfig } from "./config";
 import {
-  apiStats, articleBySlug, bumpTopicAttempt, createArticle, logRun, nextTopic, publishedToday,
-  recentArticles, recentRuns, rejectedTopics, setTopicAttempts, setTopicStatus, staleWorkingArticles, startedToday, statusCounts,
+  apiStats, articleBySlug, bumpTopicAttempt, createArticle, listDiscoveredTopics, listProspects, logRun, prospectCount, publishedToday,
+  publishedTodayByCluster, recentArticles, recentRuns, rejectedTopics, setTopicAttempts, setTopicStatus, staleWorkingArticles, startedToday, statusCounts,
   topicCount, updateArticle, type TopicRow,
 } from "./store";
-import { discoverTopics, clusterById } from "./topics";
+import { getProduct } from "@/lib/catalog";
+import { generateDistribution } from "./distribution";
+import { mineProspects } from "./prospects";
+import { discoverTopics, clusterById, CLUSTER_DAILY_TARGETS } from "./topics";
 import { buildResearchPack, citableSources } from "./research";
 import { rewriteDraft, writeDraft, type InternalLink } from "./draft";
 import { reviewDraft, type Review } from "./review";
 import { openaiImage } from "./ai";
 import { saveImageFile, setGuideFileStatus, verifyLive, writeGuideFile } from "./publish";
-import { assembleGuideFile, isProviderAccountError, shingleOverlap, slugify, type GuideDraft } from "./pure";
+import { assembleGuideFile, conversionSection, isProviderAccountError, pickTopicBalanced, PRODUCTS_BY_CLUSTER, shingleOverlap, slugify, type GuideDraft } from "./pure";
 
 /*
  * The pipeline: one scheduler tick discovers topics when the queue runs low, then walks up to
@@ -149,9 +152,15 @@ async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSum
     const image = saveImageFile(imageBuf);
     if (draft.imageAlt.length < 10 || draft.imageAlt.length > 160) draft.imageAlt = `${draft.title} — a WellnessXpressBrand guide illustration`.slice(0, 160);
 
-    const file = assembleGuideFile(draft, {
+    // Conversion: genuinely adjacent products from the LIVE catalogue (validated here so a
+    // renamed or unpublished product can never reach a guide), plus the deterministic
+    // next-step section with product links and a WhatsApp CTA naming this article.
+    const productSlugs = (PRODUCTS_BY_CLUSTER[topic.cluster] || []).filter((s) => { try { return !!getProduct(s); } catch { return false; } });
+    const products = productSlugs.map((s) => ({ slug: s, name: getProduct(s)?.name || s }));
+    const finalDraft: GuideDraft = { ...draft, body: `${draft.body}\n${conversionSection({ title: draft.title, products })}` };
+    const file = assembleGuideFile(finalDraft, {
       status: "published", published: today(), updated: today(), cluster: topic.cluster,
-      health: true, risk: "low", products: [], sources, image,
+      health: true, risk: "low", products: productSlugs, sources, image,
     });
     const finalCheck = checkGuide(parseGuide(draft.slug, file));
     if (finalCheck.errors.length) return fail(`final file failed the site quality gate: ${finalCheck.errors.slice(0, 2).join("; ")}`, true);
@@ -167,6 +176,11 @@ async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSum
     setTopicStatus(topic.id, "published");
     summary.published += 1;
     summary.notes.push(`${draft.slug}: published, score ${review.total}/100 — ${cfg.siteUrl}/guides/${draft.slug}`);
+    // Distribution assets (draft social posts) — generated and stored, never auto-posted.
+    try {
+      const dist = await generateDistribution(cfg, { title: draft.title, description: draft.description, url: `${cfg.siteUrl}/guides/${draft.slug}` });
+      if (dist) { updateArticle(article.id, { distribution_json: JSON.stringify(dist) }); summary.notes.push(`${draft.slug}: distribution assets generated`); }
+    } catch { /* distribution is an enhancement, never a publication blocker */ }
     return false;
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e), true);
@@ -210,10 +224,18 @@ export async function runContentEngineTick(opts: { force?: boolean } = {}): Prom
     }
   }
 
+  // Backlink prospect research tops itself up occasionally (research only — nothing is ever sent).
+  if (prospectCount() < 30) {
+    try {
+      const p = await mineProspects(cfg);
+      if (p.added) summary.notes.push(`backlink prospect research added ${p.added} prospect site(s) (${p.total} tracked)`);
+    } catch { /* prospect research is an enhancement, never a production blocker */ }
+  }
+
   for (let i = 0; i < cfg.perTick; i += 1) {
     if (publishedToday() >= cfg.dailyPublishTarget) { summary.notes.push(`daily publish target (${cfg.dailyPublishTarget}) reached`); break; }
     if (startedToday() >= cfg.dailyStartCap) { summary.notes.push(`daily start cap (${cfg.dailyStartCap}) reached`); break; }
-    const topic = nextTopic();
+    const topic = pickTopicBalanced(listDiscoveredTopics(), CLUSTER_DAILY_TARGETS, publishedTodayByCluster());
     if (!topic) { summary.notes.push("topic queue is empty"); break; }
     const providerBlocked = await processTopic(cfg, topic, summary);
     if (providerBlocked) { summary.notes.push("production paused for this tick: a provider account problem (billing/auth) needs attention"); break; }
@@ -225,6 +247,7 @@ export async function runContentEngineTick(opts: { force?: boolean } = {}): Prom
 
 export function engineStatus() {
   const cfg = engineConfig();
+  const byCluster = publishedTodayByCluster();
   return {
     enabled: cfg.enabled,
     apis: apiConfigured(cfg),
@@ -233,6 +256,8 @@ export function engineStatus() {
     publishedToday: publishedToday(),
     startedToday: startedToday(),
     counts: statusCounts(),
+    clusterProgress: Object.entries(CLUSTER_DAILY_TARGETS).map(([cluster, target]) => ({ cluster, target, publishedToday: byCluster[cluster] || 0 })),
+    prospects: { total: prospectCount(), recent: listProspects(10) },
     apiStats24h: apiStats(24),
     recentArticles: recentArticles(12).map((a) => ({
       slug: a.slug, title: a.title, status: a.status, score: a.score, url: a.url,
