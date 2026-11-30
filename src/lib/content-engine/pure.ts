@@ -111,6 +111,9 @@ export function isProviderAccountError(message: string): boolean {
   // Quota/billing exhaustion often arrives as HTTP 429 (e.g. OpenAI "no credits remaining");
   // a plain rate-limit 429 without billing language is transient and does not qualify.
   if (/\bhttp 429\b/.test(m) && /(quota|credit|billing)/.test(m)) return true;
+  // Tavily plan usage limits arrive as HTTP 432 with "usage limit" / "exceeds your plan"
+  // language (first seen in production 2026-11-30) — a plan ceiling, not a topic failure.
+  if (/\bhttp 432\b/.test(m) || m.includes("usage limit") || m.includes("exceeds your plan")) return true;
   return false;
 }
 
