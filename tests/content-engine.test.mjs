@@ -149,3 +149,8 @@ t("product map only references products in the verified live catalogue (2026-11-
   for (const slugs of Object.values(PRODUCTS_BY_CLUSTER)) for (const s of slugs) assert.ok(catalogue.includes(s), `${s} not in the live catalogue`);
   assert.equal(STORE_WHATSAPP, "2347079596063");
 });
+
+t("Tavily plan usage limits are provider account errors, not topic failures", () => {
+  assert.equal(isProviderAccountError('HTTP 432 from api.tavily.com: {"detail":{"error":"This request exceeds your plan\'s set usage limit. Please upgrade your plan or contact support@tavily.com"}}'), true);
+  assert.equal(isProviderAccountError("HTTP 429 too many requests, slow down"), false);
+});
