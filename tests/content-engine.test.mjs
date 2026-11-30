@@ -7,7 +7,7 @@
  * (src/lib/guide-format.ts checkGuide) while a risky-claim guide fails it.
  */
 import assert from "node:assert";
-import { slugify, titleSimilarity, shingleOverlap, clampScores, sumScores, scoreCandidate, assembleGuideFile, withGuideStatus, isProviderAccountError } from "../src/lib/content-engine/pure.ts";
+import { slugify, titleSimilarity, shingleOverlap, clampScores, sumScores, scoreCandidate, assembleGuideFile, withGuideStatus, isProviderAccountError, pickTopicBalanced, conversionSection, PRODUCTS_BY_CLUSTER, STORE_WHATSAPP } from "../src/lib/content-engine/pure.ts";
 import { parseGuide, checkGuide } from "../src/lib/guide-format.ts";
 
 let passed = 0;
@@ -107,3 +107,45 @@ t("provider account errors are recognised (billing/auth are not topic failures)"
 });
 
 console.log(`\n${passed} content-engine tests passed`);
+
+t("cluster-balanced selection prefers the cluster furthest below its daily target", () => {
+  const topics = [
+    { id: 1, slug: "a", cluster: "tummy-and-bloating", score: 95, priority: 1 },
+    { id: 2, slug: "b", cluster: "fitness-and-activity", score: 60, priority: 2 },
+    { id: 3, slug: "c", cluster: "nigerian-nutrition", score: 80, priority: 2 },
+  ];
+  const targets = { "tummy-and-bloating": 3, "fitness-and-activity": 3, "nigerian-nutrition": 4 };
+  // tummy already met its share (3/3); fitness is 3 below target, nutrition 2 below -> fitness wins despite lower score
+  const pick = pickTopicBalanced(topics, targets, { "tummy-and-bloating": 3, "fitness-and-activity": 0, "nigerian-nutrition": 2 });
+  assert.equal(pick.slug, "b");
+  // all targets met -> plain score order
+  const pick2 = pickTopicBalanced(topics, targets, { "tummy-and-bloating": 3, "fitness-and-activity": 3, "nigerian-nutrition": 4 });
+  assert.equal(pick2.slug, "a");
+  assert.equal(pickTopicBalanced([], targets, {}), null);
+});
+
+t("conversion section carries product links and a prefilled WhatsApp CTA, with no gate-banned words", () => {
+  const s = conversionSection({ title: "How to Lose Weight in Nigeria: A Realistic Plan", products: [{ slug: "1-month-combo-set", name: "1 Month Combo Set" }] });
+  assert.ok(s.includes("](/product/1-month-combo-set)"));
+  assert.ok(s.includes(`https://wa.me/${STORE_WHATSAPP}?text=`));
+  assert.ok(s.includes(encodeURIComponent("How to Lose Weight in Nigeria")));
+  const banned = ["magic", "miracle", "cure", "guarantee", "detox your", "flush toxins", "no side effects", "100% safe", "doctor-recommended"];
+  for (const w of banned) assert.ok(!s.toLowerCase().includes(w), `conversion section must not contain "${w}"`);
+  const bare = conversionSection({ title: "Walking for Weight Management", products: [] });
+  assert.ok(bare.includes("wa.me/"), "CTA exists even without products");
+  assert.ok(!bare.includes("/product/"), "no product link when no product fits");
+});
+
+t("a guide with the conversion section and declared products passes the site gate", () => {
+  const body = `${draft.body}\n${conversionSection({ title: draft.title, products: [{ slug: "1-month-combo-set", name: "1 Month Combo Set" }] })}`;
+  const file = assembleGuideFile({ ...draft, body }, { ...meta, products: ["1-month-combo-set"] });
+  const guide = parseGuide("test-guide", file);
+  assert.deepEqual(checkGuide(guide).errors, [], `gate errors: ${checkGuide(guide).errors.join("; ")}`);
+  assert.deepEqual(guide.products, ["1-month-combo-set"]);
+});
+
+t("product map only references products in the verified live catalogue (2026-11-30)", () => {
+  const catalogue = ["1-month-combo-set", "1-month-full-kit", "2-weeks-combo-set", "appetite-suppressant", "body-reset-combo", "detox-seed", "get-snatched-oil", "mega-tummy-blast", "metabolic-reset", "trim-down-coffee", "tummy-balance", "tummy-set"];
+  for (const slugs of Object.values(PRODUCTS_BY_CLUSTER)) for (const s of slugs) assert.ok(catalogue.includes(s), `${s} not in the live catalogue`);
+  assert.equal(STORE_WHATSAPP, "2347079596063");
+});

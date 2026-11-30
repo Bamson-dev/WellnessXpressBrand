@@ -34,12 +34,24 @@ Search intent: practical meal ideas using local food. Nigerian results are winna
 | Foods that keep you full longer | appetite suppressant foods | Planned | P2 |
 | Appetite suppressants in Nigeria: what to check before you buy | appetite suppressant in nigeria, side effects, NAFDAC | Planned (high risk: needs reviewer; cite NAFDAC) | P2 |
 
-## 4. Weight management basics (pillar planned)
+## 4. Weight management basics (pillar: /guides/how-to-lose-weight-in-nigeria, published 2026-11-30)
 
 | Guide | Target keywords | Status | Priority |
 |---|---|---|---|
-| How to lose weight in Nigeria: a realistic plan | how to lose weight in nigeria, as a nigerian | Planned pillar | P1 |
+| How to lose weight in Nigeria: a realistic plan | how to lose weight in nigeria, as a nigerian | Published | P1 |
 | How to check a supplement is NAFDAC registered | NAFDAC registration check | Planned (cite nafdac.gov.ng) | P2 |
+
+## 5b. Fitness and activity (added 2026-11-30)
+
+Walking, home exercise for beginners, core strength — honest expectations, no spot-reduction claims. Daily target share: 3.
+
+## 5c. Lifestyle and habits (added 2026-11-30)
+
+Sleep, stress eating, hydration, meal timing, daily routines. Daily target share: 2.
+
+## Daily distribution (owner directive, 2026-11-30)
+
+The engine targets 20 published guides a day, spread by cluster so one subject never dominates: weight-management-basics 6, nigerian-nutrition 4, tummy-and-bloating 3, fitness-and-activity 3, lifestyle-and-habits 2, appetite-and-hunger 2. Topic selection prefers the cluster furthest below its daily share. Every published guide carries the standard next-step section (relevant product links where a genuine fit exists, plus a WhatsApp CTA) — listing never implies a health effect.
 
 ## 5. Product education (blocked)
 

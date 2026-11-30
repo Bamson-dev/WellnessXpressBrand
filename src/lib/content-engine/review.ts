@@ -34,6 +34,7 @@ Score these categories (maxima in brackets), judging ONLY against the research n
 - accuracy (10): factually consistent with the notes; health claims match the strength of the evidence; no dangerous advice
 
 Also:
+- conversion: the article should leave the reader a natural next step toward the brand (a soft mention of the store or of asking the team on WhatsApp). Judge this inside the intent/seo scores; hype, pressure tactics or product claims count as safetyFlags.
 - unsupportedClaims: quote every statement in the article that the research notes do NOT support (empty array if none).
 - safetyFlags: any dangerous, misleading or over-claiming health content (empty array if none).
 - riskFlag: "high" if the article's subject involves medical conditions, treatments, medicines, pregnancy, or the effects of a specific product — such guides need a named human reviewer on this site. Otherwise "low".

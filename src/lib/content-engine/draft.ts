@@ -25,6 +25,7 @@ Grounding rules (absolute):
 - For health topics, include a short section on when to see a doctor or health professional.
 - Practical, Nigerian context where the notes support it: local foods, markets, prices in naira only if the notes state them, weather, work and family routines.
 - Write the article long enough to fully answer the search intent (usually 900–1,400 words). Short, useful sections; short paragraphs.
+- Brand path: you may mention once, naturally, that readers can explore WellnessXpressBrand's own store or message the team on WhatsApp for product guidance. Make NO claims about any product while doing so. Do NOT write your own product or contact section — a standard next-step section with product links and a WhatsApp contact link is appended automatically after your article.
 
 Output: a single JSON object, no prose outside it.`;
 

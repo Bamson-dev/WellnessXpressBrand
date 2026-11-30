@@ -147,3 +147,61 @@ export function scoreCandidate(input: {
   }
   return Math.max(0, Math.min(100, s));
 }
+
+export type BalancedTopic = { id: number; slug: string; cluster: string; score: number; priority: number };
+
+/**
+ * Cluster-balanced topic selection: prefer the highest-scored topic from the cluster
+ * furthest below its daily target, so a day's output is spread across subjects the way
+ * the owner directed instead of clustering on one theme. When every targeted cluster
+ * has met its share (or no targets apply), fall back to plain score order.
+ */
+export function pickTopicBalanced<T extends BalancedTopic>(topics: T[], targets: Record<string, number>, publishedByCluster: Record<string, number>): T | null {
+  if (!topics.length) return null;
+  const sorted = [...topics].sort((a, b) => b.score - a.score || a.priority - b.priority || a.id - b.id);
+  let best: T | null = null;
+  let bestDeficit = 0;
+  for (const t of sorted) {
+    const deficit = (targets[t.cluster] || 0) - (publishedByCluster[t.cluster] || 0);
+    if (deficit > bestDeficit) { best = t; bestDeficit = deficit; }
+  }
+  return best || sorted[0];
+}
+
+/** The store's official WhatsApp number, as published on wellnessxpressbrand.com (verified 2026-11-30). */
+export const STORE_WHATSAPP = "2347079596063";
+
+/**
+ * Cluster → product slugs for the conversion section. Only genuinely adjacent products
+ * from the live catalogue; a listing never implies a health effect (the guide page
+ * itself frames products with "read the label and ask us on WhatsApp"). Clusters with
+ * no honest product fit get the WhatsApp/store CTA only.
+ */
+export const PRODUCTS_BY_CLUSTER: Record<string, string[]> = {
+  "weight-management-basics": ["1-month-combo-set", "metabolic-reset"],
+  "tummy-and-bloating": ["tummy-balance", "tummy-set"],
+  "appetite-and-hunger": ["appetite-suppressant"],
+};
+
+/**
+ * The deterministic next-step section appended to every published guide: relevant
+ * product links (names come from the live catalogue) plus a WhatsApp CTA whose
+ * prefilled message names the article. Wording is deliberately claim-free.
+ */
+export function conversionSection(input: { title: string; products: { slug: string; name: string }[] }): string {
+  const text = encodeURIComponent(`Hello WellnessXpressBrand, I just read your guide "${input.title}" and I have a question about your products.`);
+  const lines: string[] = ["", "## A next step, if you want one", ""];
+  if (input.products.length) {
+    lines.push("The habits above do the heavy lifting. If you are also considering products from WellnessXpressBrand's own range, these are the ones closest to this topic:");
+    lines.push("");
+    for (const p of input.products) lines.push(`- [${p.name}](/product/${p.slug}) — see the product page for what it contains, directions and the current price.`);
+    lines.push("");
+  } else {
+    lines.push("If you would like product guidance alongside the habits above, the WellnessXpressBrand team can explain what the store offers and what may suit your needs.");
+    lines.push("");
+  }
+  lines.push(`Questions about suitability, ordering or delivery? [Message WellnessXpressBrand on WhatsApp](https://wa.me/${STORE_WHATSAPP}?text=${text}) and the team will help.`);
+  lines.push("");
+  lines.push("Products are not a replacement for the habits in this guide. Read the label before you order, and ask the team any questions first.");
+  return lines.join("\n");
+}

@@ -46,11 +46,14 @@ export function engineDb(): DB {
       error TEXT NOT NULL DEFAULT '', rounds INTEGER NOT NULL DEFAULT 0, models_json TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL, published_at TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS prospects (id INTEGER PRIMARY KEY, site TEXT NOT NULL DEFAULT '', url TEXT NOT NULL UNIQUE, contact_url TEXT NOT NULL DEFAULT '', niche TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'new', notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS api_log (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, ok INTEGER NOT NULL, ms INTEGER NOT NULL, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_topics_status ON topics(status, score DESC);
     CREATE INDEX IF NOT EXISTS idx_articles_status ON articles(status, created_at DESC);
   `);
+  const cols = db.prepare("PRAGMA table_info(articles)").all() as unknown as { name: string }[];
+  if (!cols.some((c) => c.name === "distribution_json")) db.exec("ALTER TABLE articles ADD COLUMN distribution_json TEXT NOT NULL DEFAULT ''");
   cached = db;
   return db;
 }
@@ -105,7 +108,7 @@ export function allTopics(): TopicRow[] {
 export type ArticleRow = {
   id: number; topic_id: number; slug: string; title: string; status: string; score: number | null;
   score_json: string; words: number; image: string; url: string; error: string; rounds: number;
-  models_json: string; created_at: string; updated_at: string; published_at: string;
+  models_json: string; distribution_json: string; created_at: string; updated_at: string; published_at: string;
 };
 
 export function createArticle(topicId: number, slug: string): ArticleRow {
@@ -144,6 +147,36 @@ export function publishedToday(): number {
 
 export function startedToday(): number {
   return Number(engineDb().prepare("SELECT COUNT(*) n FROM articles WHERE created_at >= ?").get(lagosMidnightUtc())?.n || 0);
+}
+
+export function listDiscoveredTopics(): TopicRow[] {
+  return engineDb().prepare("SELECT * FROM topics WHERE status = 'discovered' ORDER BY score DESC, priority ASC, id ASC").all() as unknown as TopicRow[];
+}
+
+export function publishedTodayByCluster(): Record<string, number> {
+  const rows = engineDb().prepare(
+    "SELECT t.cluster AS cluster, COUNT(*) AS n FROM articles a JOIN topics t ON t.id = a.topic_id WHERE a.status = 'published' AND a.published_at >= ? GROUP BY t.cluster",
+  ).all(lagosMidnightUtc()) as unknown as { cluster: string; n: number }[];
+  const out: Record<string, number> = {};
+  for (const r of rows) out[r.cluster] = Number(r.n);
+  return out;
+}
+
+export type ProspectRow = { id: number; site: string; url: string; contact_url: string; niche: string; status: string; notes: string; created_at: string };
+
+export function addProspect(p: { site: string; url: string; contactUrl?: string; niche?: string }): boolean {
+  try {
+    engineDb().prepare("INSERT OR IGNORE INTO prospects (site, url, contact_url, niche, created_at) VALUES (?, ?, ?, ?, ?)").run(p.site, p.url, p.contactUrl || "", p.niche || "", now());
+    return true;
+  } catch { return false; }
+}
+
+export function prospectCount(): number {
+  return Number(engineDb().prepare("SELECT COUNT(*) n FROM prospects").get()?.n || 0);
+}
+
+export function listProspects(limit = 50): ProspectRow[] {
+  return engineDb().prepare("SELECT * FROM prospects ORDER BY id DESC LIMIT ?").all(limit) as unknown as ProspectRow[];
 }
 
 export function logRun(kind: string, summary: unknown) {

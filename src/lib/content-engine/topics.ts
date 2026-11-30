@@ -20,8 +20,26 @@ export const CLUSTERS: Cluster[] = [
   { id: "tummy-and-bloating", pillarSlug: "bloating-or-belly-fat", discoveryQueries: ["bloating after eating what helps", "why does my stomach bloat"] },
   { id: "nigerian-nutrition", pillarSlug: "healthy-eating-with-nigerian-food", discoveryQueries: ["Nigerian food calories healthy eating", "best Nigerian meals for weight management"] },
   { id: "appetite-and-hunger", pillarSlug: null, discoveryQueries: ["why am I always hungry and what helps", "foods that keep you full for longer"] },
-  { id: "weight-management-basics", pillarSlug: null, discoveryQueries: ["how to start losing weight safely", "common weight loss mistakes beginners make"] },
+  { id: "weight-management-basics", pillarSlug: "how-to-lose-weight-in-nigeria", discoveryQueries: ["how to start losing weight safely", "common weight loss mistakes beginners make"] },
+  { id: "fitness-and-activity", pillarSlug: null, discoveryQueries: ["home exercise for beginners no equipment", "walking every day fitness benefits"] },
+  { id: "lifestyle-and-habits", pillarSlug: null, discoveryQueries: ["sleep and weight management habits", "healthy daily routines stress eating"] },
 ];
+
+/**
+ * Owner's daily distribution across clusters (sums to the 20/day target). Topic
+ * selection prefers clusters furthest below their daily share so the engine does
+ * not publish 20 variations of one subject. The owner allows adjustment based on
+ * actual search opportunities — clusters without a target still publish once every
+ * targeted cluster has met its share.
+ */
+export const CLUSTER_DAILY_TARGETS: Record<string, number> = {
+  "weight-management-basics": 6,
+  "nigerian-nutrition": 4,
+  "tummy-and-bloating": 3,
+  "fitness-and-activity": 3,
+  "lifestyle-and-habits": 2,
+  "appetite-and-hunger": 2,
+};
 
 export const clusterById = (id: string) => CLUSTERS.find((c) => c.id === id) || CLUSTERS[0];
 
@@ -37,6 +55,18 @@ export const SEED_TOPICS: Seed[] = [
   { title: "Foods That Keep You Full for Longer", keyword: "appetite suppressant foods", cluster: "appetite-and-hunger", priority: 2, intent: "Everyday foods and meal habits that help people feel full, explained without product claims." },
   { title: "How to Check a Supplement Is NAFDAC Registered", keyword: "how to check nafdac registration number", cluster: "weight-management-basics", priority: 2, intent: "A step-by-step guide to verifying a product's NAFDAC registration before buying any supplement." },
   { title: "Eating at Owambe and Parties Without Overdoing It", keyword: "how to eat healthy at parties", cluster: "nigerian-nutrition", priority: 3, intent: "Practical strategies for enjoying party food (owambe, weddings, celebrations) while keeping portions and choices in check." },
+  { title: "Walking for Weight Management: How Much Is Enough?", keyword: "walking for weight loss how many steps", cluster: "fitness-and-activity", priority: 2, intent: "How walking supports weight management, realistic daily step and time targets, and how to build the habit in Nigerian cities." },
+  { title: "Home Workouts for Beginners: A Simple Weekly Routine", keyword: "home workout for beginners no equipment", cluster: "fitness-and-activity", priority: 2, intent: "A safe, equipment-free beginner routine for home, with rest days, form basics and honest expectations." },
+  { title: "How Sleep Affects Your Weight and Appetite", keyword: "does sleep affect weight loss", cluster: "lifestyle-and-habits", priority: 2, intent: "What research says about sleep, hunger hormones and weight, plus practical sleep habits for busy adults." },
+  { title: "Stress Eating: Why It Happens and What Helps", keyword: "how to stop stress eating", cluster: "lifestyle-and-habits", priority: 2, intent: "The link between stress and eating, how to spot the pattern, and practical alternatives that do not rely on willpower alone." },
+  { title: "How to Control Portion Sizes With Nigerian Meals", keyword: "portion control nigerian food", cluster: "nigerian-nutrition", priority: 1, intent: "Practical portion guidance for rice, swallow, soups and stews using hands, plates and common serving sizes." },
+  { title: "Protein in Nigerian Food: Affordable Sources That Keep You Full", keyword: "nigerian protein foods on a budget", cluster: "nigerian-nutrition", priority: 2, intent: "Everyday Nigerian protein sources (beans, eggs, fish, chicken, soya), rough costs, and how protein supports feeling full." },
+  { title: "Weight Loss Plateaus: Why the Scale Stops and What to Do", keyword: "weight loss plateau what to do", cluster: "weight-management-basics", priority: 2, intent: "Why progress stalls, how to check the real causes (portions, activity, water, sleep), and sensible adjustments." },
+  { title: "How to Maintain Weight Loss After You Reach Your Goal", keyword: "how to maintain weight loss", cluster: "weight-management-basics", priority: 2, intent: "The habits that help people keep weight off: monitoring, routines, activity and handling setbacks without starting over." },
+  { title: "Drinking Water and Weight: What Actually Helps", keyword: "does drinking water help weight loss", cluster: "lifestyle-and-habits", priority: 3, intent: "An honest look at hydration, appetite and weight, including practical intake guidance for hot climates." },
+  { title: "Late-Night Eating: Does It Matter and How to Manage It", keyword: "eating late at night weight gain", cluster: "appetite-and-hunger", priority: 3, intent: "What evidence says about meal timing and weight, why late eating happens, and practical ways to manage evening hunger." },
+  { title: "Constipation: Common Causes and Everyday Fixes", keyword: "constipation causes and remedies", cluster: "tummy-and-bloating", priority: 2, intent: "Common causes of constipation, fibre, water and movement habits that help, and the warning signs that need a doctor." },
+  { title: "Core Exercises at Home for a Stronger Midsection", keyword: "core exercises at home beginners", cluster: "fitness-and-activity", priority: 3, intent: "Beginner-friendly core exercises with safe form, what they do for posture and strength, and honest notes on what they cannot do." },
 ];
 
 /** Product names / product-education signals: the calendar blocks these until the owner supplies label facts. */
