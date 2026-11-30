@@ -137,11 +137,15 @@ async function processTopic(cfg: EngineConfig, topic: TopicRow, summary: TickSum
     if (!passed || !review) return reject("did not pass the editorial gate");
 
     // Image: required for publication; failure is retryable, never published around.
+    // The real provider error is recorded (not a generic label) so billing/config
+    // failures are classified — and healed — correctly.
     let imageBuf: Buffer | null = null;
+    let imageError = "";
     for (let attempt = 0; attempt < 2 && !imageBuf; attempt += 1) {
-      try { imageBuf = await openaiImage(cfg, draft.imagePrompt); } catch { imageBuf = null; }
+      try { imageBuf = await openaiImage(cfg, draft.imagePrompt); }
+      catch (e) { imageError = e instanceof Error ? e.message : String(e); }
     }
-    if (!imageBuf) return fail("image generation failed twice", true);
+    if (!imageBuf) return fail(`image generation failed: ${imageError}`, true);
     const image = saveImageFile(imageBuf);
     if (draft.imageAlt.length < 10 || draft.imageAlt.length > 160) draft.imageAlt = `${draft.title} — a WellnessXpressBrand guide illustration`.slice(0, 160);
 
@@ -185,10 +189,11 @@ export async function runContentEngineTick(opts: { force?: boolean } = {}): Prom
     summary.notes.push(`${stale.slug}: reclaimed a stalled production attempt`);
   }
 
-  // Self-heal: topics rejected solely because of a provider account problem (billing/auth) were
-  // never judged on quality. Restore them to the queue with a clean attempt count.
+  // Self-heal: topics rejected solely because of a provider account problem (billing/auth) or an
+  // image-generation infrastructure failure were never judged on quality. Restore them to the
+  // queue with a clean attempt count.
   for (const t of rejectedTopics()) {
-    if (isProviderAccountError(t.reason)) {
+    if (isProviderAccountError(t.reason) || t.reason.toLowerCase().includes("image generation failed")) {
       setTopicAttempts(t.id, 0);
       setTopicStatus(t.id, "discovered", "restored: the earlier rejection was caused by a provider account problem, not by content quality");
       summary.notes.push(`${t.slug}: restored to the queue (earlier rejection was a provider account problem)`);

@@ -47,7 +47,7 @@ export function engineConfig(): EngineConfig {
     openaiKey: process.env.OPENAI_API_KEY || "",
     deepseekModel: process.env.DEEPSEEK_MODEL || "deepseek-chat",
     editorialModel: process.env.OPENAI_EDITORIAL_MODEL || "gpt-4o",
-    imageModel: process.env.OPENAI_IMAGE_MODEL || "gpt-image-1",
+    imageModel: process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-sunburst",
     qualityThreshold: 85,
     dailyPublishTarget: int(process.env.CONTENT_ENGINE_DAILY_TARGET, 7),
     dailyStartCap: int(process.env.CONTENT_ENGINE_DAILY_START_CAP, 12),
