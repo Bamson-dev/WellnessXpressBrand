@@ -2,6 +2,7 @@ import localFont from "next/font/local";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import Analytics from "@/components/Analytics";
+import AttributionCapture from "@/components/AttributionCapture";
 import { CartProvider } from "@/components/CartProvider";
 import { StorePixel } from "@/components/pixel";
 import { TikTokPixel } from "@/components/tiktok";
@@ -53,6 +54,7 @@ export default function StoreLayout({ children }: { children: React.ReactNode })
       </CartProvider>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify([org, website]).replace(/</g, "\\u003c") }} />
       <Analytics />
+      <AttributionCapture />
       <StorePixel />
       <TikTokPixel />
     </div>

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { getOrderForCustomer, orderItems } from "@/lib/orders";
+import { getOrderForCustomer, logEvent, orderEvents, orderItems } from "@/lib/orders";
 import { bankIsComplete, getBank, getContact } from "@/lib/settings";
 import { naira, orderStatusLabel } from "@/lib/site";
 import CopyButton from "@/components/CopyButton";
@@ -38,6 +38,11 @@ export default async function OrderPage(
   const status = orderStatusLabel(o);
   const isNew = searchParams.new === "1";
   const canPay = ["pending_payment", "payment_failed"].includes(o.payment_status) && o.fulfilment_status !== "cancelled";
+  // Funnel stage for abandonment tracking: record the first time the customer reaches the
+  // payment instructions for an unpaid order. Once only — refreshes must not spam the timeline.
+  if (canPay && !orderEvents(o.id).some((e) => e.action === "payment_page_viewed")) {
+    logEvent(o.id, "customer", "payment_page_viewed", "Customer opened the payment instructions page.");
+  }
   const submitted = o.payment_status === "awaiting_verification";
   const wa = (m: string) => (contact.whatsapp ? `https://wa.me/${contact.whatsapp}?text=${encodeURIComponent(m)}` : null);
   const help = wa(`Hello WellnessXpressBrand. I need help with my order ${o.number}.`);
