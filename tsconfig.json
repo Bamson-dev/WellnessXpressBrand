@@ -6,5 +6,5 @@
     "plugins": [{ "name": "next" }], "paths": { "@/*": ["./src/*"] }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-  "exclude": ["node_modules"]
+  "exclude": ["node_modules", "api", "admin", "components", "(store)", "coming-soon", "feeds", "llms-txt", "fonts", "media", "product-images", "brand-source", "layout.tsx", "error.tsx", "global-error.tsx", "not-found.tsx", "robots.ts", "sitemap.ts"]
 }

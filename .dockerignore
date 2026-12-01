@@ -7,3 +7,25 @@ node_modules
 /data
 README.md
 brand-source
+# Stale duplicate of the src/app tree sitting at the repo root (cleanup pending).
+# It is never part of the app; keep it out of the build image so `next build`
+# does not type-check or lint the outdated copies.
+/api
+/admin
+/components
+/(store)
+/coming-soon
+/feeds
+/llms-txt
+/fonts
+/media
+/product-images
+/layout.tsx
+/error.tsx
+/global-error.tsx
+/globals.css
+/icon.svg
+/not-found.tsx
+/robots.ts
+/sitemap.ts
+/tsconfig.tsbuildinfo
