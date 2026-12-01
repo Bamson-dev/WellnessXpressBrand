@@ -25,8 +25,10 @@ export default function OrderFunnelForm() {
     const body: Record<string, unknown> = Object.fromEntries(fd.entries());
     const local: Record<string, string> = {};
     if (String(body.name || "").trim().length < 2) local.name = "Enter your full name.";
-    if (!/^(\+?234|0)?[789][01]\d{8}$/.test(String(body.phone || "").replace(/[\s-]/g, ""))) local.phone = "Enter a valid Nigerian WhatsApp number, for example 0803 123 4567.";
+    if (!/^(\+?234|0)?[789][01]\d{8}$/.test(String(body.phone || "").replace(/[\s-]/g, ""))) local.phone = "Enter a valid Nigerian phone number, for example 0803 123 4567.";
+    if (String(body.whatsapp || "").trim() && !/^(\+?234|0)?[789][01]\d{8}$/.test(String(body.whatsapp || "").replace(/[\s-]/g, ""))) local.whatsapp = "Enter a valid WhatsApp number, or leave this empty.";
     if (!body.state) local.state = "Choose your state.";
+    if (String(body.city || "").trim().length < 2) local.city = "Enter your city or town.";
     if (String(body.address || "").trim().length < 8) local.address = "Enter your full delivery address.";
     setErrors(local);
     if (Object.keys(local).length) return;
@@ -55,9 +57,11 @@ export default function OrderFunnelForm() {
   return (
     <form onSubmit={submit} className="card space-y-5 p-5 sm:p-6" noValidate>
       <div><label htmlFor="name" className="label">Full name</label><input id="name" name="name" className="field" autoComplete="name" maxLength={100} aria-invalid={!!errors.name} />{err("name")}</div>
-      <div><label htmlFor="phone" className="label">WhatsApp phone number</label><input id="phone" name="phone" type="tel" inputMode="tel" className="field" autoComplete="tel" maxLength={20} aria-invalid={!!errors.phone} />{err("phone")}</div>
+      <div><label htmlFor="phone" className="label">Phone number</label><input id="phone" name="phone" type="tel" inputMode="tel" className="field" autoComplete="tel" maxLength={20} aria-invalid={!!errors.phone} />{err("phone")}</div>
+      <div><label htmlFor="whatsapp" className="label">WhatsApp number <span className="font-normal text-neutral-500">(only if different from your phone number)</span></label><input id="whatsapp" name="whatsapp" type="tel" inputMode="tel" className="field" autoComplete="tel" maxLength={20} aria-invalid={!!errors.whatsapp} />{err("whatsapp")}</div>
       <div><label htmlFor="state" className="label">State</label>
         <select id="state" name="state" className="field" defaultValue="" aria-invalid={!!errors.state}><option value="" disabled>Select your state</option>{NIGERIAN_STATES.map((s) => <option key={s} value={s}>{s}</option>)}</select>{err("state")}</div>
+      <div><label htmlFor="city" className="label">City or town</label><input id="city" name="city" className="field" autoComplete="address-level2" maxLength={80} aria-invalid={!!errors.city} />{err("city")}</div>
       <div><label htmlFor="address" className="label">Delivery address</label><textarea id="address" name="address" rows={3} className="field" maxLength={300} autoComplete="street-address" aria-invalid={!!errors.address} />{err("address")}</div>
       <div className="hidden" aria-hidden="true"><label>Company<input name="company" tabIndex={-1} autoComplete="off" /></label></div>
       {msg ? <p className="err" role="alert">{msg}</p> : null}

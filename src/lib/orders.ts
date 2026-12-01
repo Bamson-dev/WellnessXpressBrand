@@ -34,6 +34,8 @@ export type CheckoutInput = {
   clientKey?: unknown;
   couponCode?: unknown;
   tracking?: { fbp?: string; fbc?: string; ttp?: string; ua?: string; ip?: string };
+  /** Campaign attribution touches from the wx_attr cookie ({first, last}), cleaned by the route. */
+  attr?: { first: Record<string, string> | null; last: Record<string, string> | null };
 };
 
 export function createOrder(input: CheckoutInput) {
@@ -156,9 +158,19 @@ export function createOrder(input: CheckoutInput) {
 function trackingOf(i: CheckoutInput) {
   // Attribution is stored whether or not a Pixel is currently configured: losing fbp/fbc/ttp at order time
   // would make later server-side Purchase matching impossible if the Pixel is enabled afterwards.
+  // Campaign attribution (UTMs + click IDs) rides along from the wx_attr cookie: last touch wins,
+  // first touch fills any gap, so a campaign that brought the customer in is never lost at checkout.
   const t = i.tracking || {};
   const ok = (v: unknown) => typeof v === "string" && /^fb\.\d\.\d+\.[\w-]+$/.test(v) ? v : undefined;
-  return { fbp: ok(t.fbp), fbc: ok(t.fbc), ttp: typeof t.ttp === "string" && /^[\w.-]{5,100}$/.test(t.ttp) ? t.ttp : undefined, ua: clean(t.ua, 400) || undefined, ip: clean(t.ip, 45) || undefined };
+  const first = i.attr?.first || null;
+  const last = i.attr?.last || null;
+  const pick = (k: string) => clean(last?.[k] || first?.[k] || "", 100) || undefined;
+  const click = (k: string) => { const v = pick(k); return v && /^[\w.-]{5,300}$/.test(v) ? v : undefined; };
+  return {
+    fbp: ok(t.fbp), fbc: ok(t.fbc), ttp: typeof t.ttp === "string" && /^[\w.-]{5,100}$/.test(t.ttp) ? t.ttp : undefined, ua: clean(t.ua, 400) || undefined, ip: clean(t.ip, 45) || undefined,
+    source: pick("source")?.toLowerCase(), medium: pick("medium")?.toLowerCase(), campaign: pick("campaign"), content: pick("content"), term: pick("term"),
+    fbclid: click("fbclid"), ttclid: click("ttclid"),
+  };
 }
 
 export function getOrderByNumber(number: string) {

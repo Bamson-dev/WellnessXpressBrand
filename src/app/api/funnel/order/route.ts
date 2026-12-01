@@ -22,7 +22,7 @@ export async function POST(req: Request) {
   }
   try {
     const r = createFunnelOrder({
-      name: b.name, phone: b.phone, state: b.state, address: b.address, clientKey: b.clientKey, attr,
+      name: b.name, phone: b.phone, whatsapp: b.whatsapp, state: b.state, city: b.city, address: b.address, clientKey: b.clientKey, attr,
       ids: { fbp: c.get("_fbp")?.value, fbc: c.get("_fbc")?.value, ttp: c.get("_ttp")?.value, ua: req.headers.get("user-agent") || "", ip: ipOf(req) },
     });
     if (!r.ok) return Response.json({ errors: r.errors }, { status: 400 });

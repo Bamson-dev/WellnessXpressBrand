@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { createOrder } from "@/lib/orders";
+import { cleanTouch, parseAttrCookie } from "@/lib/funnel";
 import { ipOf, limited, sameOrigin } from "@/lib/ratelimit";
 
 export const dynamic = "force-dynamic";
@@ -15,10 +16,13 @@ export async function POST(req: Request) {
   if (!b || typeof b !== "object") return Response.json({ error: "Invalid request." }, { status: 400 });
   if (typeof b.company === "string" && b.company) return Response.json({ error: "Invalid request." }, { status: 400 }); // honeypot
   const c = await cookies();
+  const attr = parseAttrCookie(c.get("wx_attr")?.value);
+  const asStrings = (t: ReturnType<typeof cleanTouch>) => (t ? (Object.fromEntries(Object.entries(t).filter(([, v]) => typeof v === "string")) as Record<string, string>) : null);
   try {
     const r = createOrder({
       ...b,
       tracking: { fbp: c.get("_fbp")?.value, fbc: c.get("_fbc")?.value, ttp: c.get("_ttp")?.value, ua: req.headers.get("user-agent") || "", ip: ipOf(req) },
+      attr: { first: asStrings(attr.first), last: asStrings(attr.last) },
     });
     if (!r.ok) return Response.json({ errors: r.errors }, { status: 400 });
     return Response.json({ ok: true, number: r.number, token: r.token, total: r.total, subtotal: r.subtotal, itemsSubtotal: r.itemsSubtotal, discountAmount: r.discountAmount, couponCode: r.couponCode, deliveryFee: r.fee, duplicate: r.duplicate });

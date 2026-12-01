@@ -72,7 +72,7 @@ export function parseAttrCookie(v: string | undefined) {
 }
 
 export type FunnelInput = {
-  name: unknown; phone: unknown; state: unknown; address: unknown; clientKey?: unknown;
+  name: unknown; phone: unknown; whatsapp?: unknown; state: unknown; city: unknown; address: unknown; clientKey?: unknown;
   attr: { first: Touch | null; last: Touch | null; present: boolean };
   ids: { fbp?: string; fbc?: string; ttp?: string; ua?: string; ip?: string };
 };
@@ -81,11 +81,16 @@ export function createFunnelOrder(input: FunnelInput) {
   const errors: Record<string, string> = {};
   const name = clean(input.name, 100);
   const phone = normalisePhone(clean(input.phone, 30));
+  const waRaw = clean(input.whatsapp, 30);
+  const whatsapp = waRaw ? normalisePhone(waRaw) : "";
   const state = clean(input.state, 40);
+  const city = clean(input.city, 80);
   const address = clean(input.address, 300);
   if (name.length < 2) errors.name = "Enter your full name.";
-  if (!phone) errors.phone = "Enter a valid Nigerian WhatsApp number, for example 0803 123 4567.";
+  if (!phone) errors.phone = "Enter a valid Nigerian phone number, for example 0803 123 4567.";
+  if (waRaw && !whatsapp) errors.whatsapp = "Enter a valid WhatsApp number, or leave this empty.";
   if (!NIGERIAN_STATES.includes(state)) errors.state = "Choose your state.";
+  if (city.length < 2) errors.city = "Enter your city or town.";
   if (address.length < 8) errors.address = "Enter your full delivery address.";
   const clientKey = /^[A-Za-z0-9_-]{16,64}$/.test(String(input.clientKey || "")) ? String(input.clientKey) : "";
   if (clientKey) {
@@ -114,7 +119,7 @@ export function createFunnelOrder(input: FunnelInput) {
       `INSERT INTO orders (number,access_token,customer_name,phone,whatsapp,email,state,city,address,instructions,subtotal,delivery_fee,total,delivery_payment_status,
          delivery_eta,delivery_fee_source,client_key,bank_snapshot,tracking,discount_amount,coupon_code)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-    ).run(number, token, name, phone, phone, "", state, state, address, "", FUNNEL.price, 0, FUNNEL.price, "not_required", "1–3 working days", "included_in_order", clientKey, JSON.stringify(bank), JSON.stringify(tracking), 0, "");
+    ).run(number, token, name, phone, whatsapp || phone, "", state, city, address, "", FUNNEL.price, 0, FUNNEL.price, "not_required", "1–3 working days", "included_in_order", clientKey, JSON.stringify(bank), JSON.stringify(tracking), 0, "");
     const oid = Number(r.lastInsertRowid);
     d.prepare("INSERT INTO order_items (order_id,product_id,variant_id,name,variant_label,sku,unit_price,qty,line_total,discount_amount) VALUES (?,?,?,?,?,?,?,?,?,0)")
       .run(oid, null, null, FUNNEL.name, FUNNEL.label, FUNNEL.sku, FUNNEL.price, 1, FUNNEL.price);
